@@ -46,7 +46,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # Only Lute and Rojo: the dev-only tools in foreman.toml have no linux-aarch64 builds.
       - name: Install Lute and Rojo
