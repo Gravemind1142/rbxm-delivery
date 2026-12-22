@@ -34,7 +34,12 @@ install_zip() { # name url
   tmp="$(mktemp -d)"
   echo "Installing $1 from $2"
   curl --fail --silent --show-error --location --retry 3 --output "$tmp/tool.zip" "$2"
-  unzip -o -q "$tmp/tool.zip" -d "$RBXM_PUBLISH_BIN"
+  if [ "$os" = windows ]; then
+    # Git Bash doesn't always ship unzip, and its own tar can't read zips. Windows's can.
+    "$SYSTEMROOT/System32/tar.exe" -xf "$tmp/tool.zip" -C "$RBXM_PUBLISH_BIN"
+  else
+    unzip -o -q "$tmp/tool.zip" -d "$RBXM_PUBLISH_BIN"
+  fi
   chmod +x "$RBXM_PUBLISH_BIN/$1"* || true
   rm -rf "$tmp"
 }
