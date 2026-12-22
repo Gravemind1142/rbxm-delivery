@@ -8,6 +8,8 @@ together.
 - rbxm-pull shows a failed **Sync now**, **Re-sync** or settings change in red in the widget
   and logs it to Output as a warning. Successful syncs are logged with their commit
   ([#11](https://github.com/Gravemind1142/rbxm-delivery/issues/11)).
+- The publish Action works on Windows runners whose Git Bash has no `unzip`, such as the
+  December 2026 `windows-latest` image.
 
 ## 0.2.0
 
