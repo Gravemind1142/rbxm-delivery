@@ -1,10 +1,11 @@
 --!strict
 -- Decides what the plugin shows and whether Sync now or Re-sync may run (spec §6.3, §6.5),
 -- and runs them.
--- v0.1: syncing is manual. Auto-apply by the active owner and the lease come in v0.2.
+-- Syncing is manual. Auto-apply by the active owner is planned (issue #1).
 
 local Apply = require(script.Parent.Apply)
 local GitHub = require(script.Parent.GitHubSource)
+local Lease = require(script.Parent.Lease)
 
 local Marker = require(script.Parent.Apply.Marker)
 
@@ -121,45 +122,63 @@ function Sync.check(dataModel: Instance, source: Source): Status
 end
 
 export type SyncOptions = {
-	appliedBy: number?,
+	-- User ID of whoever is syncing. They hold the lease and become the marker's AppliedBy.
+	appliedBy: number,
 	changeHistory: boolean?,
 	-- Re-apply the build the place already has (status.canResync), replacing managed
 	-- containers to discard Studio edits to them.
 	resync: boolean?,
 }
 
--- Downloads, verifies and applies the release `status` describes. Re-checks the marker right
--- before applying, so a sync someone else finished meanwhile isn't applied twice.
--- Returns nil if there was nothing to do.
-function Sync.syncNow(dataModel: Instance, source: Source, status: Status, options: SyncOptions?): Apply.Result?
-	local opts = options or {}
-	local allowed = if opts.resync then status.canResync == true else status.canSync
+-- What a sync did. Failures are errors instead.
+export type Outcome =
+	{ kind: "applied", result: Apply.Result }
+	| { kind: "alreadyApplied" } -- someone else applied this build since `status`
+	| { kind: "leased", holder: number } -- this other user is applying, so nothing was done
+
+-- The marker and its state. Errors if this plugin may not write to it.
+local function writableMarker(dataModel: Instance): (Configuration, Marker.State)
+	local marker = Marker.find(dataModel)
+	local state = if marker then Marker.read(marker) else nil
+	local blocked = Sync.localStatus(state)
+	if blocked then
+		error(blocked.message, 0)
+	end
+	return marker :: Configuration, state :: Marker.State
+end
+
+-- Downloads and verifies the release `status` describes, then applies it while holding the
+-- sync lease. Reads the marker again once it has the lease, so a sync someone else finished
+-- meanwhile isn't applied twice.
+function Sync.syncNow(dataModel: Instance, source: Source, status: Status, options: SyncOptions): Outcome
+	local allowed = if options.resync then status.canResync == true else status.canSync
 	if not allowed or status.release == nil then
-		error(if opts.resync and status.canSync then "the place is behind: use Sync now" else status.message, 0)
+		error(if options.resync and status.canSync then "the place is behind: use Sync now" else status.message, 0)
 	end
 	local release = status.release :: GitHub.Release
 
 	local rbxm = source:getArtifact(release)
 	Apply.verify(rbxm, release.manifest)
 
-	local marker = Marker.find(dataModel)
-	local current = if marker then Marker.read(marker) else nil
-	local blocked = Sync.localStatus(current)
-	if blocked then
-		error(blocked.message, 0)
-	end
-	local applied = (current :: Marker.State).commit == release.manifest.commit
-	if opts.resync and not applied then
-		-- Someone synced another build meanwhile; re-applying this one would roll it back.
-		error("the place changed since the last check; check again", 0)
-	elseif not opts.resync and applied then
-		return nil
-	end
-
-	return Apply.apply(dataModel, rbxm, release.manifest, {
-		appliedBy = opts.appliedBy,
-		changeHistory = if opts.changeHistory == nil then true else opts.changeHistory,
-	})
+	local marker = writableMarker(dataModel)
+	local holder, outcome = Lease.hold(marker, options.appliedBy, function(): Outcome
+		local _, state = writableMarker(dataModel)
+		local applied = state.commit == release.manifest.commit
+		if options.resync and not applied then
+			-- Someone synced another build meanwhile; re-applying this one would roll it back.
+			error("the place changed since the last check; check again", 0)
+		elseif not options.resync and applied then
+			return { kind = "alreadyApplied" }
+		end
+		return {
+			kind = "applied",
+			result = Apply.apply(dataModel, rbxm, release.manifest, {
+				appliedBy = options.appliedBy,
+				changeHistory = if options.changeHistory == nil then true else options.changeHistory,
+			}),
+		}
+	end)
+	return if holder then { kind = "leased", holder = holder } else outcome :: Outcome
 end
 
 return Sync

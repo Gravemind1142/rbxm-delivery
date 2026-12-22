@@ -13,6 +13,12 @@ together.
   overwrote the other person's settings. When someone else sets the place up, your widget
   checks the channel by itself
   ([#10](https://github.com/Gravemind1142/rbxm-delivery/issues/10)).
+- Only one person can sync a place at a time. If someone else is syncing, **Sync now** and
+  **Re-sync** say who instead of applying. Each sync takes about 2 s longer
+  ([#2](https://github.com/Gravemind1142/rbxm-delivery/issues/2)).
+- **Everyone who uses rbxm-pull in a place should update together.** The marker protocol is
+  now 2. After the first sync with this version, rbxm-pull 0.2.0 and older can't sync or
+  change settings in that place until they are updated.
 - The publish Action works on Windows runners whose Git Bash has no `unzip`, such as the
   December 2026 `windows-latest` image.
 

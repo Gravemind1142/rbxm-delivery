@@ -90,12 +90,18 @@ function Helpers.cleanup(paths: { string }?)
 end
 
 -- Runs the real plugin script (init.server.luau) in a real dock widget, as one collaborator's
--- Studio would. `source` stands in for GitHub, and plugin settings stay in memory. Studio only.
-function Helpers.startPlugin(source: Sync.Source): { gui: DockWidgetPluginGui, view: Widget.View, stop: () -> () }
+-- Studio would. `source` stands in for GitHub, and plugin settings stay in memory. `callbacks`
+-- are what the widget's buttons call. Studio only.
+function Helpers.startPlugin(source: Sync.Source): {
+	gui: DockWidgetPluginGui,
+	view: Widget.View,
+	callbacks: Widget.Callbacks,
+	stop: () -> (),
+}
 	-- selene: allow(undefined_variable)
 	local real = (PluginManager :: any)():CreatePlugin()
 	local settings = {}
-	local gui, view
+	local gui, view, callbacks
 	local plugin = {
 		CreateToolbar = function(_, name)
 			return real:CreateToolbar(name)
@@ -123,8 +129,9 @@ function Helpers.startPlugin(source: Sync.Source): { gui: DockWidgetPluginGui, v
 		return source
 	end
 	local mount = widget.mount
-	widget.mount = function(...)
-		view = mount(...)
+	widget.mount = function(host, given)
+		callbacks = given
+		view = mount(host, given)
 		return view
 	end
 	local script = ReplicatedStorage.RbxmPull
@@ -137,6 +144,7 @@ function Helpers.startPlugin(source: Sync.Source): { gui: DockWidgetPluginGui, v
 	return {
 		gui = gui,
 		view = view,
+		callbacks = callbacks,
 		stop = function()
 			real:Destroy()
 		end,

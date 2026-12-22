@@ -337,6 +337,30 @@ describe("Apply.apply", function()
 		end)
 	end
 
+	-- Collaborators see the place as it is between frames. This is also why the sync lease is
+	-- never renewed (spec §6.3): if Apply starts to yield, it needs to be.
+	local itStudio = if inCloud then it.skip else it
+	itStudio("never yields, so nobody sees a large build half applied", function()
+		local rbxm, manifest = Helpers.build({
+			{
+				path = SHARED,
+				fill = function(folder)
+					fillLarge(folder, "new")
+				end,
+			},
+		})
+		local finished = false
+		local thread = task.spawn(function()
+			Apply.apply(game, rbxm, manifest, { changeHistory = true })
+			finished = true
+		end)
+		local yielded = not finished
+		if yielded then
+			task.cancel(thread)
+		end
+		expect(yielded).toBe(false)
+	end)
+
 	it("restores the marker's previous attributes when rolling back by hand", function()
 		local rbxm, manifest = buildBoth()
 		Apply.apply(game, rbxm, manifest, { appliedBy = 7 })
