@@ -18,10 +18,10 @@ lute pkg install --vendor --locked
 cd pull && wally install
 ```
 
-`lute pkg install` puts Lute's batteries, which the tasks below use, in `.lpm/`. When you bump
-Lute in `foreman.toml`, set `rev` in [`pkg.luau`](pkg.luau) and the `@batteries` path in
-[`.luaurc`](.luaurc) to the same version, then run `lute pkg install --vendor` to update
-`pkg.lock.luau`.
+`lute pkg install` puts Lute's batteries, which rbxm-publish and the tasks below use, in
+`.lpm/`. When you bump Lute in `foreman.toml`, set `rev` in [`pkg.luau`](pkg.luau) and the
+`@batteries` path in [`.luaurc`](.luaurc) to the same version, then run
+`lute pkg install --vendor` to update `pkg.lock.luau`.
 
 ## Tasks
 
