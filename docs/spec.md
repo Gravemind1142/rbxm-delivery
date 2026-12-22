@@ -185,6 +185,10 @@ A toolbar button opens a widget showing "Dev @ abc1234 · main @ def5678 · sync
 ago", the last result, the commit's GitHub URL (selectable; plugins have no clipboard API),
 and **Sync now**, **Re-sync**, **Check** and **Settings**.
 
+The last result is dimmed text, or Studio's error colour when a sync or a settings change
+failed. Those failures also go to Output as `[rbxm-pull] ...` warnings, and each successful
+sync prints a line with its commit.
+
 ### 6.5 Plugin versions
 
 Collaborators may run different plugin versions: Studio only updates a plugin when the

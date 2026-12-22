@@ -5,6 +5,10 @@ together.
 
 ## Unreleased
 
+- rbxm-pull shows a failed **Sync now**, **Re-sync** or settings change in red in the widget
+  and logs it to Output as a warning. Successful syncs are logged with their commit
+  ([#11](https://github.com/Gravemind1142/rbxm-delivery/issues/11)).
+
 ## 0.2.0
 
 - **`rbxm-publish verify`** checks a build directory without publishing it (schema version,
