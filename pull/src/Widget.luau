@@ -4,10 +4,19 @@
 
 local Widget = {}
 
+-- What the settings fields show. All but `hasToken` are shared, from the marker.
+export type SettingsValues = {
+	repo: string,
+	channel: string,
+	allowedRef: string,
+	hasToken: boolean,
+}
+
 export type Callbacks = {
 	onCheck: () -> (),
 	onSync: () -> (),
 	onResync: () -> (),
+	onOpenSettings: () -> (),
 	onSaveSettings: (settings: { repo: string, channel: string, allowedRef: string, token: string? }) -> (),
 }
 
@@ -18,11 +27,15 @@ export type View = {
 	setResync: (shown: boolean, label: string?) -> (),
 	setCommitUrl: (url: string?) -> (),
 	setLastResult: (text: string, isProblem: boolean) -> (),
-	showSettings: (
-		shown: boolean,
-		values: { repo: string, channel: string, allowedRef: string, hasToken: boolean }?
-	) -> (),
+	-- Fills the settings fields, except any the user is editing: one that has focus, or whose
+	-- text they changed since it was last filled.
+	fillSettings: (values: SettingsValues) -> (),
+	showSettings: () -> (),
+	-- Closes the panel after a save. What the user typed no longer counts as an edit.
+	settingsSaved: () -> (),
 	setSettingsEditable: (editable: boolean) -> (),
+	-- What the Settings button does: open or close the panel.
+	toggleSettings: () -> (),
 	-- What the Save button does: report the settings fields to onSaveSettings.
 	submitSettings: () -> (),
 }
@@ -122,9 +135,13 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 	resyncButton.Visible = false
 	button(buttons, 3, "Check", callbacks.onCheck)
 	local settingsFrame: Frame
-	button(buttons, 4, "Settings", function()
+	local function toggleSettings()
 		settingsFrame.Visible = not settingsFrame.Visible
-	end)
+		if settingsFrame.Visible then
+			callbacks.onOpenSettings()
+		end
+	end
+	button(buttons, 4, "Settings", toggleSettings)
 
 	-- No clipboard API for plugins, so "Open commit" is a selectable URL.
 	local commitUrl = Instance.new("TextBox")
@@ -153,17 +170,43 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 	list(settingsFrame, 4)
 
 	label(settingsFrame, 1, "Settings", true)
-	local repoBox = input(settingsFrame, 2, "Repository (shared)", "owner/name")
-	local channelBox = input(settingsFrame, 4, "Channel (shared)", "dev-latest")
-	local refBox = input(settingsFrame, 6, "Allowed ref (shared)", "refs/heads/main")
+	-- The shared fields, by their SettingsValues key.
+	local fields = {
+		repo = input(settingsFrame, 2, "Repository (shared)", "owner/name"),
+		channel = input(settingsFrame, 4, "Channel (shared)", "dev-latest"),
+		allowedRef = input(settingsFrame, 6, "Allowed ref (shared)", "refs/heads/main"),
+	}
 	local tokenBox = input(settingsFrame, 8, "GitHub token (yours only; never saved in the place)", "github_pat_…")
 	local tokenHint = label(settingsFrame, 10, "")
 	tokenHint.TextColor3 = color(Enum.StudioStyleGuideColor.DimmedText)
+
+	-- By field: the marker's value, and the text the field was last filled with.
+	local latest: { [string]: any } = {}
+	local filled: { [string]: string } = {}
+	local function fillFields()
+		for key, box in fields do
+			if not box:IsFocused() and box.Text == filled[key] then
+				box.Text = latest[key]
+				filled[key] = latest[key]
+			end
+		end
+	end
+	local function forgetEdits()
+		for key, box in fields do
+			filled[key] = box.Text
+		end
+	end
+	forgetEdits()
+	for _, box in fields do
+		-- Catches up on a fill that skipped the field while it had focus.
+		box.FocusLost:Connect(fillFields)
+	end
+
 	local function submitSettings()
 		callbacks.onSaveSettings({
-			repo = repoBox.Text,
-			channel = channelBox.Text,
-			allowedRef = refBox.Text,
+			repo = fields.repo.Text,
+			channel = fields.channel.Text,
+			allowedRef = fields.allowedRef.Text,
 			token = if tokenBox.Text ~= "" then tokenBox.Text else nil,
 		})
 		tokenBox.Text = ""
@@ -198,24 +241,28 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 			lastResult.TextColor3 =
 				color(if isProblem then Enum.StudioStyleGuideColor.ErrorText else Enum.StudioStyleGuideColor.DimmedText)
 		end,
-		showSettings = function(shown, values)
-			settingsFrame.Visible = shown
-			if values then
-				repoBox.Text = values.repo
-				channelBox.Text = values.channel
-				refBox.Text = values.allowedRef
-				tokenHint.Text = if values.hasToken
-					then "A token is saved. Enter a new one to replace it."
-					else "No token saved: fine for public repos (60 requests/hour)."
-			end
+		fillSettings = function(values)
+			latest = values :: any
+			fillFields()
+			tokenHint.Text = if values.hasToken
+				then "A token is saved. Enter a new one to replace it."
+				else "No token saved: fine for public repos (60 requests/hour)."
+		end,
+		showSettings = function()
+			settingsFrame.Visible = true
+		end,
+		settingsSaved = function()
+			settingsFrame.Visible = false
+			forgetEdits()
 		end,
 		setSettingsEditable = function(editable)
-			for _, box in { repoBox, channelBox, refBox } do
+			for _, box in fields do
 				box.TextEditable = editable
 			end
 			saveButton.Active = editable
 			saveButton.TextTransparency = if editable then 0 else 0.5
 		end,
+		toggleSettings = toggleSettings,
 		submitSettings = submitSettings,
 	}
 end

@@ -3,6 +3,7 @@
 -- See docs/spec.md §6. Syncs on demand (Sync now); auto-apply is planned (issue #1).
 
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local StudioService = game:GetService("StudioService")
 
@@ -59,8 +60,18 @@ local function sourceFor(state: Marker.State): GitHubSource.Source
 	})
 end
 
+-- What the settings fields show for a marker's state, with defaults for what it doesn't set.
+local function settingsValues(state: Marker.State?): Widget.SettingsValues
+	return {
+		repo = if state and state.repo then state.repo else "",
+		channel = if state and state.channel then state.channel else "dev-latest",
+		allowedRef = if state and state.allowedRef then state.allowedRef else "refs/heads/main",
+		hasToken = getToken(state and state.repo) ~= nil,
+	}
+end
+
 local function render()
-	local state = if status then status.state else currentState()
+	local state = currentState()
 	local manifest = if status and status.release then status.release.manifest else nil
 	local kind = if status then status.kind else nil
 	view.setStatus(
@@ -81,13 +92,9 @@ local function render()
 		if state and state.repo and manifest then `https://github.com/{state.repo}/commit/{manifest.commit}` else nil
 	)
 	view.setSettingsEditable(state == nil or Marker.canWrite(state))
+	view.fillSettings(settingsValues(state))
 	if kind == "notSetUp" then
-		view.showSettings(true, {
-			repo = if state then state.repo or "" else "",
-			channel = if state and state.channel then state.channel else "dev-latest",
-			allowedRef = if state and state.allowedRef then state.allowedRef else "refs/heads/main",
-			hasToken = getToken(state and state.repo) ~= nil,
-		})
+		view.showSettings()
 	end
 end
 
@@ -95,6 +102,11 @@ end
 local function reportProblem(text: string)
 	warn(`[rbxm-pull] {text}`)
 	view.setLastResult(text, true)
+end
+
+local function userName(userId: number): string
+	local ok, name = pcall(Players.GetNameFromUserIdAsync, Players, userId)
+	return if ok then name else `user {userId}`
 end
 
 local function check()
@@ -129,7 +141,7 @@ local function apply(resync: boolean)
 	confirmingResync = false
 	render()
 	task.spawn(function()
-		local ok, result = pcall(function()
+		local ok, outcome = pcall(function()
 			local state = currentState() :: Marker.State
 			return Sync.syncNow(game, sourceFor(state), status :: Sync.Status, {
 				appliedBy = StudioService:GetUserId(),
@@ -138,12 +150,15 @@ local function apply(resync: boolean)
 		end)
 		local verb = if resync then "Re-sync" else "Sync"
 		if not ok then
-			reportProblem(`{verb} failed: {result}`)
-		elseif result == nil then
+			reportProblem(`{verb} failed: {outcome}`)
+		elseif outcome.kind == "leased" then
+			reportProblem(`{verb} didn't run: {userName(outcome.holder)} is syncing this place. Try again in a minute.`)
+		elseif outcome.kind == "alreadyApplied" then
 			view.setLastResult("Already synced by someone else.", false)
 		else
-			print(`[rbxm-pull] {Format.result(result)}`)
-			view.setLastResult(`{if resync then "Re-synced. " else ""}{Format.result(result)}`, false)
+			local summary = Format.result(outcome.result)
+			print(`[rbxm-pull] {summary}`)
+			view.setLastResult(`{if resync then "Re-synced. " else ""}{summary}`, false)
 		end
 		busy = false
 		syncing = false
@@ -203,7 +218,7 @@ local function saveSettings(values: { repo: string, channel: string, allowedRef:
 	if recording then
 		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end
-	view.showSettings(false)
+	view.settingsSaved()
 	view.setLastResult("Settings saved.", false)
 	status = nil
 	check()
@@ -213,6 +228,7 @@ view = Widget.mount(gui, {
 	onCheck = check,
 	onSync = syncNow,
 	onResync = resync,
+	onOpenSettings = render,
 	onSaveSettings = saveSettings,
 })
 
@@ -226,7 +242,20 @@ gui:GetPropertyChangedSignal("Enabled"):Connect(function()
 	end
 end)
 
--- Another collaborator syncing or changing settings updates this widget without a fetch.
+-- Another collaborator syncing or changing settings updates this widget without a fetch, unless
+-- the place wasn't set up: they may just have done that, so check the channel.
+local function onMarkerChanged()
+	if status and status.kind == "notSetUp" then
+		check()
+		return
+	end
+	if status and status.release and status.kind ~= "readOnly" then
+		local state = currentState()
+		status = Sync.localStatus(state) or Sync.releaseStatus(state :: Marker.State, status.release)
+	end
+	render()
+end
+
 local watched: RBXScriptConnection? = nil
 local function watchMarker()
 	if watched then
@@ -235,20 +264,13 @@ local function watchMarker()
 	end
 	local marker = Marker.find(game)
 	if marker then
-		watched = marker.AttributeChanged:Connect(function()
-			if status and status.state then
-				status.state = Marker.read(marker)
-				if status.release and status.kind ~= "readOnly" then
-					status = Sync.localStatus(status.state) or Sync.releaseStatus(status.state, status.release)
-				end
-			end
-			render()
-		end)
+		watched = marker.AttributeChanged:Connect(onMarkerChanged)
 	end
 end
 game:GetService("ServerStorage").ChildAdded:Connect(function(child)
 	if child.Name == Marker.NAME then
 		watchMarker()
+		onMarkerChanged()
 	end
 end)
 watchMarker()

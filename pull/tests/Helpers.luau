@@ -6,7 +6,10 @@ local SerializationService = game:GetService("SerializationService")
 local ServerStorage = game:GetService("ServerStorage")
 
 local Apply = require(ReplicatedStorage.RbxmPull.Apply)
+local GitHubSource = require(ReplicatedStorage.RbxmPull.GitHubSource)
 local Paths = require(ReplicatedStorage.RbxmPull.Apply.Paths)
+local Sync = require(ReplicatedStorage.RbxmPull.Sync)
+local Widget = require(ReplicatedStorage.RbxmPull.Widget)
 
 local Helpers = {}
 
@@ -84,6 +87,68 @@ function Helpers.cleanup(paths: { string }?)
 		instance:Destroy()
 	end
 	table.clear(created)
+end
+
+-- Runs the real plugin script (init.server.luau) in a real dock widget, as one collaborator's
+-- Studio would. `source` stands in for GitHub, and plugin settings stay in memory. `callbacks`
+-- are what the widget's buttons call. Studio only.
+function Helpers.startPlugin(source: Sync.Source): {
+	gui: DockWidgetPluginGui,
+	view: Widget.View,
+	callbacks: Widget.Callbacks,
+	stop: () -> (),
+}
+	-- selene: allow(undefined_variable)
+	local real = (PluginManager :: any)():CreatePlugin()
+	local settings = {}
+	local gui, view, callbacks
+	local plugin = {
+		CreateToolbar = function(_, name)
+			return real:CreateToolbar(name)
+		end,
+		CreateDockWidgetPluginGui = function(_, _id, _info)
+			-- Its own id and "override restore", so no saved layout decides whether it starts open.
+			gui = real:CreateDockWidgetPluginGui(
+				"RbxmPullTest",
+				DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, true, 320, 260, 260, 180)
+			)
+			return gui
+		end,
+		GetSetting = function(_, key)
+			return settings[key]
+		end,
+		SetSetting = function(_, key, value)
+			settings[key] = value
+		end,
+	}
+
+	local github, widget = GitHubSource :: any, Widget :: any
+	-- Never put back: the script's ServerStorage listener outlives the test, and must not reach
+	-- GitHub. Jest gives each spec file its own copy of these modules.
+	github.new = function()
+		return source
+	end
+	local mount = widget.mount
+	widget.mount = function(host, given)
+		callbacks = given
+		view = mount(host, given)
+		return view
+	end
+	local script = ReplicatedStorage.RbxmPull
+	local main =
+		Helpers.module(ReplicatedStorage, "RbxmPullMain", `return function(plugin, script)\n{script.Source}\nend`)
+	local run = (require :: any)(main)
+	main:Destroy()
+	run(plugin, script)
+	widget.mount = mount
+	return {
+		gui = gui,
+		view = view,
+		callbacks = callbacks,
+		stop = function()
+			real:Destroy()
+		end,
+	}
 end
 
 return Helpers

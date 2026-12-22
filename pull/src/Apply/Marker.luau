@@ -7,10 +7,15 @@ local Marker = {}
 -- Bump whenever anything read or written on the marker changes meaning: its attributes, the
 -- lease format or the active-owner rule. Plugins with a lower PROTOCOL than the marker's
 -- `Protocol` never write to it.
-Marker.PROTOCOL = 1
+--   1: 0.1.0
+--   2: a plugin holds `SyncLease` while it applies
+Marker.PROTOCOL = 2
 
 Marker.NAME = "RbxmPull"
 Marker.DEFAULT_INTERVAL_SECONDS = 180
+
+-- Who may apply, and until when (unix seconds).
+export type Lease = { holder: number, expiry: number }
 
 export type State = {
 	-- Shared settings.
@@ -26,7 +31,7 @@ export type State = {
 	appliedBy: number?,
 	protocol: number,
 	containers: { string },
-	syncLease: string?,
+	syncLease: Lease?,
 }
 
 export type Settings = {
@@ -62,6 +67,17 @@ end
 
 local function optionalString(value: any): string?
 	return if typeof(value) == "string" and value ~= "" then value else nil
+end
+
+-- "<userId>:<unix expiry>"
+local function parseLease(value: any): Lease?
+	if typeof(value) ~= "string" then
+		return nil
+	end
+	local holder, expiry = string.match(value, "^(%-?%d+):(%d+)$")
+	return if holder and expiry
+		then { holder = tonumber(holder) :: number, expiry = tonumber(expiry) :: number }
+		else nil
 end
 
 function Marker.find(dataModel: Instance): Configuration?
@@ -106,7 +122,7 @@ function Marker.read(marker: Configuration): State
 		appliedBy = if typeof(appliedBy) == "number" then appliedBy else nil,
 		protocol = if typeof(protocol) == "number" then protocol else 0,
 		containers = splitList(marker:GetAttribute("Containers")),
-		syncLease = optionalString(marker:GetAttribute("SyncLease")),
+		syncLease = parseLease(marker:GetAttribute("SyncLease")),
 	}
 end
 
@@ -125,6 +141,11 @@ function Marker.configure(marker: Configuration, settings: Settings)
 	if marker:GetAttribute("Owners") == nil then
 		marker:SetAttribute("Owners", "")
 	end
+end
+
+-- Sets the sync lease, or removes it when `lease` is nil.
+function Marker.writeLease(marker: Configuration, lease: Lease?)
+	marker:SetAttribute("SyncLease", if lease then `{lease.holder}:{lease.expiry}` else nil)
 end
 
 -- The attributes writeApplied sets.
