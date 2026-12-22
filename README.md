@@ -126,8 +126,9 @@ The token needs `contents: write`; `--repo` defaults to `GITHUB_REPOSITORY`.
    names, then for each file deletes the old asset and renames the new one into place. A
    consumer polling mid-publish sees at worst a missing asset or a hash mismatch, both of
    which it refuses safely. A run interrupted here is cleaned up by the next one.
-4. Updates the release body (commit, ref, build time), then moves the tag to the commit,
-   so the tag always reflects what's published.
+4. Updates the release body (commit, ref, build time, and a hidden list of the channel's latest
+   100 builds, so that rbxm-pull can show how many a place is behind), then moves the tag to the
+   commit, so the tag always reflects what's published.
 
 Workflows that publish should still use a `concurrency` group per channel.
 

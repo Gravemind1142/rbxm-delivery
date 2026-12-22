@@ -78,6 +78,30 @@ ServerScriptService). The apply step renames each child to the leaf name of its 
 - A consumer **refuses** an unknown `schemaVersion`. Adding optional fields doesn't bump
   it; changing the meaning of a field does.
 
+### 4.3 The release body
+
+Text for people (the commit, ref and build time), and one line that GitHub doesn't show, with the
+channel's latest builds as full commit IDs, newest first:
+
+```html
+<!-- rbxm-publish:builds 3f2c...e1 77ab...04 09de...c2 -->
+```
+
+It is there so that a consumer can tell how many builds a place is behind (§6.3). It isn't in
+`build.json` because it describes the channel, not the build: publishing the same build to another
+channel gives another list.
+
+- Each commit is listed once, where it was last published. Publishing the same commit again adds
+  nothing, and neither does a build that `release` skipped.
+- rbxm-publish carries the list over from the release it is updating, so it needs no git history.
+  It keeps the latest 100. If the release has no list it can read, it starts one from the commit
+  the channel's tag points at. A build whose publish was interrupted before the body was updated
+  isn't in the list.
+- The list is optional. A consumer must treat a missing or malformed list, or one whose first
+  commit isn't the `build.json` commit, as unknown, never as an error. Releases from rbxm-publish
+  0.2.0 and older have none, and a consumer that reads a release mid-publish can see the new
+  `build.json` with the old body.
+
 ## 5. Producer: rbxm-publish
 
 A Lute program, shipped as a standalone executable (installable with Foreman) and as a
@@ -113,8 +137,8 @@ Action inputs, not config: they describe the publishing workflow, not the build.
   container paths overlap.
 - `release` verifies the build locally, refuses a `ref` that isn't an `--allowed-ref`,
   skips (successfully) if the channel already has a newer commit, then creates the
-  channel release if missing, replaces its two assets, updates the release body and moves
-  the tag. Assets are uploaded under temporary names and renamed into place, so a
+  channel release if missing, replaces its two assets, updates the release body (§4.3) and
+  moves the tag. Assets are uploaded under temporary names and renamed into place, so a
   consumer mid-publish sees at worst a missing asset or a hash mismatch, both of which it
   refuses.
 - `verify` runs the same local checks as `release` without publishing: a known

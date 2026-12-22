@@ -19,6 +19,7 @@ export type Release = {
 	id: number,
 	htmlUrl: string,
 	uploadUrl: string,
+	body: string,
 	assets: { Asset },
 }
 
@@ -156,6 +157,7 @@ local function toRelease(object: json.Object): Release
 		id = object.id :: number,
 		htmlUrl = object.html_url :: string,
 		uploadUrl = string.gsub(object.upload_url :: string, "{.*}$", ""),
+		body = if typeof(object.body) == "string" then object.body else "",
 		assets = assets,
 	}
 end
