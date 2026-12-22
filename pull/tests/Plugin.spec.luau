@@ -287,8 +287,7 @@ describe("Sync now after another collaborator changed the place", function()
 end)
 
 describe("Automatic syncing", function()
-	local ME = game:GetService("StudioService"):GetUserId()
-	local marker
+	local ME, marker
 
 	local function waitUntil(what: string, condition: () -> boolean)
 		local deadline = os.clock() + 6
@@ -317,6 +316,8 @@ describe("Automatic syncing", function()
 	end
 
 	beforeEach(function()
+		-- Not while the file loads, because cloud tasks have no StudioService.
+		ME = game:GetService("StudioService"):GetUserId()
 		Poll.MIN_INTERVAL_SECONDS = 0
 		Poll.MIN_INTERVAL_SECONDS_WITHOUT_TOKEN = 0
 		collaboratorSaves("o/r", "dev-latest", MAIN)
