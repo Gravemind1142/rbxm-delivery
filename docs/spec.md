@@ -78,6 +78,30 @@ ServerScriptService). The apply step renames each child to the leaf name of its 
 - A consumer **refuses** an unknown `schemaVersion`. Adding optional fields doesn't bump
   it; changing the meaning of a field does.
 
+### 4.3 The release body
+
+Text for people (the commit, ref and build time), and one line that GitHub doesn't show, with the
+channel's latest builds as full commit IDs, newest first:
+
+```html
+<!-- rbxm-publish:builds 3f2c...e1 77ab...04 09de...c2 -->
+```
+
+It is there so that a consumer can tell how many builds a place is behind (§6.3). It isn't in
+`build.json` because it describes the channel, not the build: publishing the same build to another
+channel gives another list.
+
+- Each commit is listed once, where it was last published. Publishing the same commit again adds
+  nothing, and neither does a build that `release` skipped.
+- rbxm-publish carries the list over from the release it is updating, so it needs no git history.
+  It keeps the latest 100. If the release has no list it can read, it starts one from the commit
+  the channel's tag points at. A build whose publish was interrupted before the body was updated
+  isn't in the list.
+- The list is optional. A consumer must treat a missing or malformed list, or one whose first
+  commit isn't the `build.json` commit, as unknown, never as an error. Releases from rbxm-publish
+  0.2.0 and older have none, and a consumer that reads a release mid-publish can see the new
+  `build.json` with the old body.
+
 ## 5. Producer: rbxm-publish
 
 A Lute program, shipped as a standalone executable (installable with Foreman) and as a
@@ -113,8 +137,8 @@ Action inputs, not config: they describe the publishing workflow, not the build.
   container paths overlap.
 - `release` verifies the build locally, refuses a `ref` that isn't an `--allowed-ref`,
   skips (successfully) if the channel already has a newer commit, then creates the
-  channel release if missing, replaces its two assets, updates the release body and moves
-  the tag. Assets are uploaded under temporary names and renamed into place, so a
+  channel release if missing, replaces its two assets, updates the release body (§4.3) and
+  moves the tag. Assets are uploaded under temporary names and renamed into place, so a
   consumer mid-publish sees at worst a missing asset or a hash mismatch, both of which it
   refuses.
 - `verify` runs the same local checks as `release` without publishing: a known
@@ -179,7 +203,10 @@ release's ETag, so an unchanged release costs one request. The result is one of:
 - **Not set up**: no marker, or no repo/channel.
 - **Refused**: an unknown `schemaVersion`, a `ref` that isn't `AllowedRef`, or a marker
   `Protocol` newer than this plugin's (§6.5).
-- **Behind**: the manifest's `commit` differs from the marker's `Commit`.
+- **Behind**: the manifest's `commit` differs from the marker's `Commit`. If the release body
+  lists the marker's commit (§4.3), the widget also says by how many builds: "Dev is behind by 3
+  builds". That counts the builds published to the channel since the one the place has, not the
+  commits between them. Otherwise it says nothing about how many.
 - **Up to date**: they match.
 
 **Sync now** (when behind) downloads and verifies the artifact, takes the sync lease and reads
@@ -223,6 +250,22 @@ Team Create has no lock to build on, so the lease is best effort:
 A toolbar button opens a widget showing "Dev @ abc1234 · main @ def5678 · synced 2 min
 ago", the last result, the commit's GitHub URL (selectable; plugins have no clipboard API),
 and **Sync now**, **Re-sync**, **Check** and **Settings**.
+
+The button's icon shows the status without opening the widget:
+
+| Icon | Status (§6.3) |
+|---|---|
+| None | Not set up, or not checked yet |
+| Green tick | Up to date |
+| Yellow triangle | Behind |
+| Red cross | Refused, or the last check failed. An active owner who can't sync (§6.7) always sees this |
+
+The icon is all a plugin can use for this. Studio (0.750, December 2026) lets it change a toolbar
+button's icon, whether it is enabled and whether it is highlighted, but not its tooltip or text,
+and refuses a second button with the same ID even after the first is destroyed. So the tooltip
+only explains the icons. They are Studio's own alert icons
+(`rbxasset://studio_svg_textures/Shared/Alerts/`), in the version for the light or dark theme. If a
+Studio update drops them, Studio logs "Unable to load plugin icon", which a test looks for.
 
 The last result is dimmed text, or Studio's error colour when a sync or a settings change
 failed or was refused. Those failures also go to Output as `[rbxm-pull] ...` warnings, and each successful

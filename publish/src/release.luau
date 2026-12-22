@@ -8,6 +8,9 @@
 --   3. Get or create the release; upload both files under temporary names.
 --   4. For each file: delete the old asset, rename the new one into place.
 --   5. Update the release body, then move the tag, so the tag reflects what's published.
+--
+-- The release body also records the channel's latest builds (spec §4.3), so that a consumer can tell
+-- how many of them a place is behind.
 
 local github = require("./github")
 local manifest = require("./manifest")
@@ -30,6 +33,9 @@ export type Result = {
 
 local UPLOADING_SUFFIX = ".uploading"
 
+-- How many builds the release body records. GitHub allows 125,000 characters; this takes about 4,100.
+local MAX_BUILDS = 100
+
 local release = {}
 
 function release.validateChannel(channel: string)
@@ -45,13 +51,46 @@ function release.validateChannel(channel: string)
 	end
 end
 
-function release.body(channel: string, m: manifest.Manifest): string
+-- The channel's latest builds as commits, newest first and each once, or nil if `body` doesn't
+-- record them: an older rbxm-publish wrote it, or someone edited it.
+local function recordedBuilds(body: string): { string }?
+	local record = string.match(body, "<!%-%- rbxm%-publish:builds ([^\n]-) %-%->")
+	if record == nil then
+		return nil
+	end
+	local builds = string.split(record, " ")
+	for i, build in builds do
+		if
+			not string.match(build, "^[0-9a-f]+$")
+			or (#build ~= 40 and #build ~= 64)
+			or table.find(builds, build) ~= i
+		then
+			return nil
+		end
+	end
+	return builds
+end
+
+-- `builds` with `commit` as the newest.
+local function withBuild(builds: { string }, commit: string): { string }
+	local updated = { commit }
+	for _, build in builds do
+		if build ~= commit and #updated < MAX_BUILDS then
+			table.insert(updated, build)
+		end
+	end
+	return updated
+end
+
+function release.body(channel: string, m: manifest.Manifest, builds: { string }): string
 	return table.concat({
 		`Rolling channel \`{channel}\`, published by rbxm-publish. Its assets are replaced on every publish.`,
 		"",
 		`- Commit: {m.commit}`,
 		`- Ref: {m.ref}`,
 		`- Built: {m.builtAt}`,
+		"",
+		`<!-- rbxm-publish:builds {table.concat(builds, " ")} -->`,
 		"",
 	}, "\n")
 end
@@ -87,8 +126,11 @@ function release.run(options: Options): Result
 		end
 	end
 
-	local body = release.body(channel, m)
 	local target = client:getReleaseByTag(channel)
+	local recorded = if target then recordedBuilds(target.body) else nil
+	-- A release without a record still has one build we know of: the one its tag points at.
+	local before = recorded or (if target and published then { published } else {})
+	local body = release.body(channel, m, withBuild(before, m.commit))
 	if target == nil then
 		if published == nil then
 			log(`creating tag {channel} at {m.commit}`)

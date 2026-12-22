@@ -126,8 +126,9 @@ The token needs `contents: write`; `--repo` defaults to `GITHUB_REPOSITORY`.
    names, then for each file deletes the old asset and renames the new one into place. A
    consumer polling mid-publish sees at worst a missing asset or a hash mismatch, both of
    which it refuses safely. A run interrupted here is cleaned up by the next one.
-4. Updates the release body (commit, ref, build time), then moves the tag to the commit,
-   so the tag always reflects what's published.
+4. Updates the release body (commit, ref, build time, and a hidden list of the channel's latest
+   100 builds, so that rbxm-pull can show how many a place is behind), then moves the tag to the
+   commit, so the tag always reflects what's published.
 
 Workflows that publish should still use a `concurrency` group per channel.
 
@@ -148,7 +149,10 @@ on one line. Use it in pipelines that consume a build outside the plugin, such a
 
 A toolbar button opens a widget showing
 "Dev @ abc1234 · main @ def5678 · synced 2 min ago", with **Sync now**, **Re-sync**,
-**Check** and **Settings**.
+**Check** and **Settings**. If the place is behind, it also says by how many builds, once the
+channel is published by an rbxm-publish newer than 0.2.0. The button's icon shows whether the
+place is up to date (green tick), behind (yellow triangle) or can't sync (red cross), without
+opening the widget.
 
 - **Settings:** the repository, channel, allowed ref, sync owners and check interval are
   shared, stored as attributes on `ServerStorage.RbxmPull` (the marker). Your GitHub token

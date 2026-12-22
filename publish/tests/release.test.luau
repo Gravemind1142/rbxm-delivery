@@ -44,6 +44,11 @@ local function publish(gh: fakeGithub.Fake, dir: string): release.Result
 	return release.run({ dir = dir, channel = CHANNEL, allowedRefs = { MAIN }, client = gh:client() })
 end
 
+-- The line of the release body that records the channel's builds.
+local function record(gh: fakeGithub.Fake): string?
+	return string.match((gh:release(CHANNEL) :: fakeGithub.Release).body, "\n(<!%-%- rbxm%-publish:builds [^\n]*)\n")
+end
+
 local function assetNames(gh: fakeGithub.Fake): string
 	local names = {}
 	for _, a in (gh:release(CHANNEL) :: fakeGithub.Release).assets do
@@ -145,6 +150,71 @@ test.case("recovers from a run interrupted mid-swap", function(check)
 	check.eq(assetNames(gh), "build.json,managed.rbxm")
 	check.eq((gh:asset(CHANNEL, "managed.rbxm") :: fakeGithub.Asset).contents, `rbxm built from {C}`)
 	check.eq(gh.refs[CHANNEL], C)
+end)
+
+test.case("records the channel's builds in the release body, newest first", function(check)
+	local gh = fakeGithub.new({ A, B, C })
+	publish(gh, writeBuild("record-a", A))
+	check.eq(record(gh), `<!-- rbxm-publish:builds {A} -->`)
+	publish(gh, writeBuild("record-b", B))
+	publish(gh, writeBuild("record-c", C))
+	check.eq(record(gh), `<!-- rbxm-publish:builds {C} {B} {A} -->`)
+	-- Neither publishing a build again nor skipping an older one is a new build.
+	publish(gh, writeBuild("record-c-again", C))
+	publish(gh, writeBuild("record-a-late", A))
+	check.eq(record(gh), `<!-- rbxm-publish:builds {C} {B} {A} -->`)
+end)
+
+test.case("lists a build once, where it was last published", function(check)
+	local gh = fakeGithub.new({ A, B })
+	publish(gh, writeBuild("once-a", A))
+	publish(gh, writeBuild("once-b", B))
+	gh.history = { B, A } -- main was force-pushed
+	publish(gh, writeBuild("once-a-again", A))
+	check.eq(record(gh), `<!-- rbxm-publish:builds {A} {B} -->`)
+end)
+
+test.case("starts the record from the tag if the body has none it can read", function(check)
+	for _, body in
+		{
+			"",
+			`Rolling channel.\n\n- Commit: {A}\n`, -- an older rbxm-publish
+			`<!-- rbxm-publish:builds {A} {string.rep("x", 40)} -->`,
+			`<!-- rbxm-publish:builds {A} abc123 -->`,
+			`<!-- rbxm-publish:builds {A} {A} -->`,
+			`<!-- rbxm-publish:builds {A}`,
+			"<!-- rbxm-publish:builds  -->",
+		}
+	do
+		local gh = fakeGithub.new({ C, A, B })
+		publish(gh, writeBuild("start-c", C))
+		publish(gh, writeBuild("start-a", A));
+		(gh:release(CHANNEL) :: fakeGithub.Release).body = body
+		publish(gh, writeBuild("start-b", B))
+		check.eq(record(gh), `<!-- rbxm-publish:builds {B} {A} -->`)
+	end
+end)
+
+test.case("doesn't count a tag that never had a release", function(check)
+	local gh = fakeGithub.new({ A, B })
+	gh.refs[CHANNEL] = A
+	publish(gh, writeBuild("no-release", B))
+	check.eq(record(gh), `<!-- rbxm-publish:builds {B} -->`)
+end)
+
+test.case("records at most 100 builds", function(check)
+	local commits = {}
+	for i = 1, 101 do
+		table.insert(commits, string.format("%040x", i))
+	end
+	local gh = fakeGithub.new(commits)
+	for _, commit in commits do
+		publish(gh, writeBuild("many", commit))
+	end
+	local builds = string.split(string.match(record(gh) :: string, "builds (.+) %-%->") :: string, " ")
+	check.eq(#builds, 100)
+	check.eq(builds[1], commits[101])
+	check.eq(builds[100], commits[2])
 end)
 
 test.case("refuses a disallowed ref before any request", function(check)

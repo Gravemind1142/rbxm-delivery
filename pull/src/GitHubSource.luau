@@ -27,7 +27,9 @@ export type Release = {
 	-- For the next conditional request.
 	etag: string?,
 	htmlUrl: string?,
-	body: string?,
+	-- The channel's latest builds as commits: `manifest.commit`, then older ones, each once. Nil if
+	-- the release doesn't record them.
+	builds: { string }?,
 	artifactAssetId: number,
 }
 
@@ -124,6 +126,25 @@ local function describeFailure(response: HttpResponse, what: string, hasToken: b
 	return `{what}: GitHub answered {response.StatusCode} {message}`
 end
 
+-- Reads Release.builds from a release body (spec §4.3). Nil if they aren't there, are malformed, or
+-- don't start with `newest`: rbxm-publish updates the body after build.json.
+local function parseBuilds(body: any, newest: string): { string }?
+	local record = if typeof(body) == "string"
+		then string.match(body, "<!%-%- rbxm%-publish:builds ([^\n]-) %-%->")
+		else nil
+	local builds = if record then string.split(record, " ") else {}
+	for i, build in builds do
+		if
+			not string.match(build, "^[0-9a-f]+$")
+			or (#build ~= 40 and #build ~= 64)
+			or table.find(builds, build) ~= i
+		then
+			return nil
+		end
+	end
+	return if builds[1] == newest then builds else nil
+end
+
 -- Fetches the channel's release and its build.json. Pass the previous `etag` to get
 -- `{ unchanged = true }` when nothing changed.
 function GitHub.getManifest(self: Source, etag: string?): ManifestResult
@@ -157,13 +178,14 @@ function GitHub.getManifest(self: Source, etag: string?): ManifestResult
 		error(describeFailure(manifestResponse, "build.json", self.token ~= nil), 0)
 	end
 
+	local manifest = Apply.Manifest.decode(manifestResponse.Body)
 	return {
 		unchanged = false,
 		release = {
-			manifest = Apply.Manifest.decode(manifestResponse.Body),
+			manifest = manifest,
 			etag = header(response.Headers, "ETag"),
 			htmlUrl = release.html_url,
-			body = release.body,
+			builds = parseBuilds(release.body, manifest.commit),
 			artifactAssetId = artifactId,
 		},
 	}

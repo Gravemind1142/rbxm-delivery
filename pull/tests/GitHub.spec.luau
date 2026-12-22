@@ -65,6 +65,62 @@ describe("GitHub source", function()
 		expect(requests[1].Headers.Authorization).toBeNil()
 	end)
 
+	describe("reads the channel's builds from the release body", function()
+		local NEW, OLD, OLDER = MANIFEST.commit, string.rep("b", 40), string.rep("a", 40)
+
+		-- The builds read from a release with this body, or none at all.
+		local function builds(body: string?): { string }?
+			local routes = releaseRoutes()
+			routes[`{API}/repos/o/r/releases/tags/dev-latest`].body = HttpService:JSONEncode({
+				body = body,
+				assets = { { id = 11, name = "managed.rbxm" }, { id = 12, name = "build.json" } },
+			})
+			local result = source(routes):getManifest(nil) :: any
+			expect(result.release.manifest.commit).toBe(NEW)
+			return result.release.builds
+		end
+
+		it("as rbxm-publish writes them", function()
+			-- Exactly what `rbxm-publish release` writes (publish/tests/release.test.luau).
+			local body = table.concat({
+				"Rolling channel `dev-latest`, published by rbxm-publish. Its assets are replaced on every publish.",
+				"",
+				`- Commit: {NEW}`,
+				"- Ref: refs/heads/main",
+				"- Built: 2026-11-22T10:15:00Z",
+				"",
+				`<!-- rbxm-publish:builds {NEW} {OLD} {OLDER} -->`,
+				"",
+			}, "\n")
+			expect(builds(body)).toEqual({ NEW, OLD, OLDER })
+			-- GitHub's release editor saves Windows line endings.
+			expect(builds((string.gsub(body, "\n", "\r\n")))).toEqual({ NEW, OLD, OLDER })
+			expect(builds(`<!-- rbxm-publish:builds {NEW} -->`)).toEqual({ NEW })
+		end)
+
+		for name, body in
+			{
+				["an empty body"] = "",
+				["a body from an older rbxm-publish"] = `Rolling channel.\n\n- Commit: {NEW}\n`,
+				["an empty list"] = "<!-- rbxm-publish:builds  -->",
+				["a list with something else in it"] = `<!-- rbxm-publish:builds {NEW} {string.rep("x", 40)} -->`,
+				["a shortened commit"] = `<!-- rbxm-publish:builds {NEW} bbbbbbb -->`,
+				["a commit listed twice"] = `<!-- rbxm-publish:builds {NEW} {OLD} {OLD} -->`,
+				["a list that is cut off"] = `<!-- rbxm-publish:builds {NEW} {OLD}`,
+				["a list over two lines"] = `<!-- rbxm-publish:builds {NEW}\n{OLD} -->`,
+				["the last build's list, mid-publish"] = `<!-- rbxm-publish:builds {OLD} {OLDER} -->`,
+			}
+		do
+			it(`and finds none in {name}`, function()
+				expect(builds(body)).toBeNil()
+			end)
+		end
+
+		it("and finds none if there is no body", function()
+			expect(builds(nil)).toBeNil()
+		end)
+	end)
+
 	it("downloads the artifact as a binary-safe buffer", function()
 		local s = source(releaseRoutes())
 		local result = s:getManifest(nil) :: any

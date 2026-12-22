@@ -13,6 +13,7 @@ local GitHubSource = require(script.GitHubSource)
 local Poll = require(script.Poll)
 local Settings = require(script.Settings)
 local Sync = require(script.Sync)
+local Toolbar = require(script.Toolbar)
 local Widget = require(script.Widget)
 
 local Marker = require(script.Apply.Marker)
@@ -33,7 +34,12 @@ local function getToken(repo: string?): string?
 end
 
 local toolbar = plugin:CreateToolbar("rbxm-pull")
-local toggle = toolbar:CreateButton("rbxm-pull", "Pull builds from GitHub into this place", "")
+local toggle = toolbar:CreateButton(
+	"rbxm-pull",
+	"Pull builds from GitHub into this place. The icon shows if it is up to date (tick), behind (triangle) "
+		.. "or can't sync (cross).",
+	""
+)
 toggle.ClickableWhenViewportHidden = true
 
 local gui = plugin:CreateDockWidgetPluginGui(
@@ -105,6 +111,7 @@ local function render()
 		if status then Poll.stall(situation(state), status) or status.message else "Checking…",
 		status ~= nil and Sync.isProblem(status)
 	)
+	toggle.Icon = Toolbar.icon(Toolbar.state(status), (settings() :: any).Studio.Theme.Name)
 	view.setSyncEnabled(not busy and status ~= nil and status.canSync, if syncing then "Syncing…" else nil)
 	local canResync = status ~= nil and status.canResync == true
 	if not canResync then

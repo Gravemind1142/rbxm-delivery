@@ -110,9 +110,13 @@ function Helpers.fakeGitHub(path: string)
 		published += 1
 		local rbxm, manifest = Helpers.build({ { path = path } }, commit)
 		manifest.ref = ref or manifest.ref
+		local builds = { commit }
+		if hub.channels[channel] then
+			table.move(hub.channels[channel].release.builds :: { string }, 1, 100, 2, builds)
+		end
 		hub.channels[channel] = {
 			rbxm = rbxm,
-			release = { manifest = manifest, artifactAssetId = published, etag = `"{published}"` },
+			release = { manifest = manifest, builds = builds, artifactAssetId = published, etag = `"{published}"` },
 		}
 	end
 
@@ -156,6 +160,7 @@ end
 -- Studio would. `newSource` stands in for GitHubSource.new, and plugin settings stay in memory.
 -- `callbacks` are what the widget's buttons call. Studio only.
 function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.Source): {
+	button: PluginToolbarButton,
 	gui: DockWidgetPluginGui,
 	view: Widget.View,
 	callbacks: Widget.Callbacks,
@@ -165,11 +170,17 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	local real = (PluginManager :: any)():CreatePlugin()
 	local settings = {}
 	local unloading = Instance.new("BindableEvent")
-	local gui, view, callbacks
+	local button, gui, view, callbacks
 	local plugin = {
 		Unloading = unloading.Event,
 		CreateToolbar = function(_, name)
-			return real:CreateToolbar(name)
+			local toolbar = real:CreateToolbar(name)
+			return {
+				CreateButton = function(_, ...)
+					button = toolbar:CreateButton(...)
+					return button
+				end,
+			}
 		end,
 		CreateDockWidgetPluginGui = function(_, _id, _info)
 			-- Its own id and "override restore", so no saved layout decides whether it starts open.
@@ -205,6 +216,7 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	run(plugin, script)
 	widget.mount = mount
 	return {
+		button = button,
 		gui = gui,
 		view = view,
 		callbacks = callbacks,

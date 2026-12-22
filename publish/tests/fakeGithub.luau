@@ -50,6 +50,7 @@ local function releaseJson(r: Release): json.Object
 		tag_name = r.tag,
 		html_url = `https://github.test/{REPO}/releases/tag/{r.tag}`,
 		upload_url = `{UPLOADS}/repos/{REPO}/releases/{r.id}/assets\{?name,label}`,
+		body = r.body,
 		assets = assets,
 	})
 end
