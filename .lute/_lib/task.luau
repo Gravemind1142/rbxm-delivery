@@ -40,6 +40,7 @@ if not installed then
 end
 
 local cli = require("@batteries/cli")
+local glob = require("@batteries/glob")
 
 export type Parser = cli.Parser
 
@@ -115,14 +116,10 @@ end
 -- Every .luau file under `dir` (relative to the root), as root-relative paths, sorted.
 function task.luauFiles(dir: string): { string }
 	local files = {}
-	local base = pathlib.join(task.root, dir)
-	for file in fs.walk(base, { recursive = true }) do
+	for _, file in glob.discover(pathlib.join(task.root, dir, "**", "*.luau")) do
 		local relative = pathlib.format(pathlib.relative(task.root, file))
-		if string.sub(relative, -5) == ".luau" then
-			table.insert(files, (string.gsub(relative, "\\", "/")))
-		end
+		table.insert(files, (string.gsub(relative, "\\", "/")))
 	end
-	table.sort(files)
 	return files
 end
 
