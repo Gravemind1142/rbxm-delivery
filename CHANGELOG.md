@@ -16,6 +16,9 @@ together.
   records the channel's latest 100 builds in the release body for this, so update the Action or
   CLI too. The count appears after its first publish
   ([#4](https://github.com/Gravemind1142/rbxm-delivery/issues/4)).
+- rbxm-pull says **Update available** in its widget when the Creator Store has a newer version of it.
+  This only works for a copy installed from the Creator Store, where rbxm-pull isn't published yet
+  ([#3](https://github.com/Gravemind1142/rbxm-delivery/issues/3)).
 - rbxm-pull shows a failed **Sync now**, **Re-sync** or settings change in red in the widget
   and logs it to Output as a warning. Successful syncs are logged with their commit
   ([#11](https://github.com/Gravemind1142/rbxm-delivery/issues/11)).

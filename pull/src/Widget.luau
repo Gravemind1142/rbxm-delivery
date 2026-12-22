@@ -33,6 +33,8 @@ export type View = {
 	setResync: (shown: boolean, label: string?) -> (),
 	setCommitUrl: (url: string?) -> (),
 	setLastResult: (text: string, isProblem: boolean) -> (),
+	-- Says that the Creator Store has a newer rbxm-pull, next to everything else.
+	showUpdateAvailable: () -> (),
 	-- Fills the settings fields, except any the user is editing: one that has focus, or whose
 	-- text they changed since it was last filled.
 	fillSettings: (values: SettingsValues) -> (),
@@ -165,9 +167,18 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 
 	local lastResult = label(root, 5, "")
 
+	local updateNotice = label(
+		root,
+		6,
+		"Update available: the Creator Store has a newer rbxm-pull. "
+			.. "To get it, open Plugins → Manage Plugins and click Update."
+	)
+	updateNotice.TextColor3 = color(Enum.StudioStyleGuideColor.InfoText)
+	updateNotice.Visible = false
+
 	-- Settings: the fields are shared on the marker; the token is per user.
 	settingsFrame = Instance.new("Frame")
-	settingsFrame.LayoutOrder = 6
+	settingsFrame.LayoutOrder = 7
 	settingsFrame.Size = UDim2.fromScale(1, 0)
 	settingsFrame.AutomaticSize = Enum.AutomaticSize.Y
 	settingsFrame.BackgroundTransparency = 1
@@ -252,6 +263,9 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 			lastResult.Text = text
 			lastResult.TextColor3 =
 				color(if isProblem then Enum.StudioStyleGuideColor.ErrorText else Enum.StudioStyleGuideColor.DimmedText)
+		end,
+		showUpdateAvailable = function()
+			updateNotice.Visible = true
 		end,
 		fillSettings = function(values)
 			latest = values :: any

@@ -181,7 +181,12 @@ opening the widget.
   `release-assets.githubusercontent.com`. The plugin also needs Script Injection.
 
 Install it from a [release](https://github.com/Gravemind1142/rbxm-delivery/releases/latest)
-(`RbxmPull.rbxm`, see [Quickstart](#quickstart)).
+(`RbxmPull.rbxm`, see [Quickstart](#quickstart)). To update it, replace the file with the one from
+the latest release and restart Studio.
+
+rbxm-pull isn't on the Creator Store yet. Once it is, a copy installed from there says **Update
+available** in its widget when the store has a newer one. To get it, open **Plugins → Manage
+Plugins** and click **Update**. A copy installed from a file never says this.
 
 ## Applying a build in CI
 
