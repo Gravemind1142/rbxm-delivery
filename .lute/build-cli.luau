@@ -3,17 +3,13 @@
 -- (default build/rbxm-publish, plus .exe on Windows).
 local fs = require("@std/fs")
 local pathlib = require("@std/path")
-local process = require("@std/process")
 local task = require("./_lib/task")
 
-local args = task.args(...)
-local out = `build/rbxm-publish{task.exe}`
-if args[1] == "--out" and args[2] then
-	out = args[2]
-elseif #args > 0 then
-	print("usage: lute build-cli [--out <path>]")
-	process.exit(2)
-end
+local default = `build/rbxm-publish{task.exe}`
+local args = task.parse("Compile rbxm-publish into a standalone executable.", function(parser)
+	parser:add("out", "option", { default = default, help = `Where to write it (default {default})` })
+end, ...)
+local out = args:get("out") :: string
 
 local dir = pathlib.dirname(pathlib.join(task.root, out))
 if not fs.exists(dir) then

@@ -1,6 +1,7 @@
 --!strict
 -- Shared helpers for the repo's `lute <task>` scripts. Lives in `_lib/` (no init.luau) so
--- Lute doesn't list it as a command.
+-- Lute doesn't list it as a command. Uses Lute's batteries, which `lute pkg install --vendor`
+-- puts in .lpm/ (see pkg.luau).
 
 local fs = require("@std/fs")
 local io = require("@std/io")
@@ -27,16 +28,62 @@ task.root = (function(): string
 	end
 end)()
 
+-- .lpm/ isn't committed, so a fresh clone or a Lute bump leaves @batteries missing. Say how to
+-- fix that instead of failing on the require below.
+local installed, problem = pcall(function()
+	return require("@batteries/cli")
+end)
+if not installed then
+	io.ewrite(`error: couldn't load Lute's batteries; run 'lute pkg install --vendor --locked' in {task.root}\n`)
+	io.ewrite(`{problem}\n`)
+	process.exit(1)
+end
+
+local cli = require("@batteries/cli")
+
+export type Parser = cli.Parser
+
 task.exe = if system.win32 then ".exe" else ""
 
 -- The lute running this script, so tasks use the pinned version.
 task.lute = pathlib.format(process.execPath())
 
--- The script's arguments, without the script name.
-function task.args(...: string): { string }
-	local args = { ... }
-	table.remove(args, 1)
-	return args
+-- Parses a task's arguments: call it with the script's own `...`. `declare` adds the task's
+-- arguments to the parser, and every task gets --help (-h), which prints `description` and the
+-- options. Anything the task doesn't declare prints an error and the usage, and exits 2.
+function task.parse(description: string, declare: ((Parser) -> ())?, ...: string): Parser
+	local argv = { ... }
+	local name = table.remove(argv, 1) :: string
+
+	local parser = cli.parser()
+	if declare then
+		declare(parser)
+	end
+	parser:add("help", "flag", { aliases = { "h" }, help = "Show this help" })
+	local usage = parser:usage(`lute {name}`)
+
+	local ok, err = pcall(parser.parse, parser, argv)
+	-- Before looking at `ok`: cli checks for required arguments after reading them all, so
+	-- `--help` without them fails with the flag already set.
+	if parser:has("help") then
+		print(`{usage}\n\n{description}\n\n{parser:help()}`)
+		process.exit(0)
+	end
+
+	local message: string? = nil
+	local extra = parser:forwarded() or {}
+	if not ok then
+		-- cli raises its errors with assert, which prefixes the file and line.
+		message = string.gsub(tostring(err), "^.-:%d+: ", "")
+	elseif #extra > 0 then
+		-- cli passes these along for the caller to use; no task does.
+		message = `Unexpected argument: {extra[1]}`
+	end
+	if message then
+		io.ewrite(`error: {message}\n{usage}\n`)
+		process.exit(2)
+	end
+	return parser
 end
 
 -- Runs a command with inherited stdio, from the repo root or `dir` (relative to it).

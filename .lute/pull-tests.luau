@@ -1,5 +1,5 @@
 --!strict
--- lute pull-tests [--cloud] [-t <name pattern>]: run rbxm-pull's Jest tests via studio-run.
+-- lute pull-tests [--cloud] [--pattern <name pattern>]: run rbxm-pull's Jest tests via studio-run.
 --
 -- Locally it needs Windows or macOS with Roblox Studio installed and logged in once.
 -- With --cloud (or STUDIO_RUN_HOST=cloud) they run as an Open Cloud Luau Execution task, on
@@ -9,27 +9,14 @@ local pathlib = require("@std/path")
 local process = require("@std/process")
 local task = require("./_lib/task")
 
-local function usage(): never
-	print("usage: lute pull-tests [--cloud] [-t <test name pattern>]")
-	process.exit(2)
-	error("unreachable")
-end
-
-local args = task.args(...)
-local pattern: string? = nil
-local cloud = process.env.STUDIO_RUN_HOST == "cloud"
-local i = 1
-while i <= #args do
-	if args[i] == "--cloud" then
-		cloud = true
-	elseif args[i] == "-t" and args[i + 1] then
-		pattern = args[i + 1]
-		i += 1
-	else
-		usage()
-	end
-	i += 1
-end
+local args = task.parse("Run rbxm-pull's Jest tests in Studio (Windows and macOS) or the cloud.", function(parser)
+	parser:add("cloud", "flag", {
+		help = "Run as an Open Cloud task (needs ROBLOX_API_KEY, ROBLOX_UNIVERSE_ID and ROBLOX_PLACE_ID)",
+	})
+	parser:add("pattern", "option", { aliases = { "t" }, help = "Run only the tests whose name matches" })
+end, ...)
+local pattern = args:get("pattern")
+local cloud = args:has("cloud") or process.env.STUDIO_RUN_HOST == "cloud"
 
 local universeId, placeId = process.env.ROBLOX_UNIVERSE_ID, process.env.ROBLOX_PLACE_ID
 if cloud then

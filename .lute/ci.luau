@@ -5,6 +5,8 @@
 local system = require("@std/system")
 local task = require("./_lib/task")
 
+task.parse("Run everything CI checks, in order, stopping at the first failure.", nil, ...)
+
 local cli = `build/rbxm-publish{task.exe}`
 local steps: { { string } } = {
 	{ task.lute, "fmt", "--check" },
