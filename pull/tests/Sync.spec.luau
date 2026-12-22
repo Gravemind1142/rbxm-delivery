@@ -78,6 +78,31 @@ describe("Sync.check", function()
 		expect(Sync.check(game, source).kind).toBe("upToDate")
 	end)
 
+	it("doesn't fetch an unchanged release again, unless the place switched channel", function()
+		setUp()
+		local _, manifest = Helpers.build({ { path = PATH } })
+		local sent = {}
+		local source = {
+			getManifest = function(_, etag)
+				table.insert(sent, etag or "none")
+				if etag == '"1"' then
+					return { unchanged = true }
+				end
+				return { unchanged = false, release = { manifest = manifest, artifactAssetId = 1, etag = '"1"' } }
+			end,
+			getArtifact = function()
+				error("nothing here syncs")
+			end,
+		} :: any
+		local first = Sync.check(game, source)
+		Marker.findOrCreate(game):SetAttribute("Commit", manifest.commit)
+		expect(Sync.check(game, source, first).kind).toBe("upToDate")
+
+		Marker.findOrCreate(game):SetAttribute("Channel", "beta")
+		Sync.check(game, source, first)
+		expect(sent).toEqual({ "none", '"1"', "none" })
+	end)
+
 	it("refuses a build from another ref", function()
 		setUp("refs/heads/release")
 		local rbxm, manifest = Helpers.build({ { path = PATH } })
@@ -192,11 +217,33 @@ describe("Sync.syncNow", function()
 		Marker.findOrCreate(game):SetAttribute("Commit", string.rep("e", 40))
 		local before = ServerScriptService:FindFirstChild("SyncTestSystems")
 
-		expect(function()
-			sync(source, status, true)
-		end).toThrow("check again")
+		expect(sync(source, status, true).kind).toBe("changed")
 		expect(ServerScriptService:FindFirstChild("SyncTestSystems")).toBe(before)
 	end)
+
+	for _, case in
+		{
+			{ name = "someone synced a different build", attribute = "Commit", value = string.rep("e", 40) },
+			{ name = "the place switched channel", attribute = "Channel", value = "beta" },
+			{ name = "the place switched repository", attribute = "Repo", value = "other/repo" },
+			{
+				name = "the place stopped accepting the build's ref",
+				attribute = "AllowedRef",
+				value = "refs/heads/beta",
+			},
+		}
+	do
+		it(`applies nothing if {case.name} since the check`, function()
+			setUp()
+			local source = fakeSource(Helpers.build({ { path = PATH } }))
+			local status = Sync.check(game, source)
+			local marker = Marker.findOrCreate(game)
+			marker:SetAttribute(case.attribute, case.value)
+			expect(sync(source, status).kind).toBe("changed")
+			expect(ServerScriptService:FindFirstChild("SyncTestSystems")).toBeNil()
+			expect(marker:GetAttribute(case.attribute)).toBe(case.value)
+		end)
+	end
 
 	it("refuses a tampered download before touching the place", function()
 		setUp()

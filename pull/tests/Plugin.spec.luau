@@ -15,13 +15,21 @@ local Helpers = require(ReplicatedStorage.Tests.Helpers)
 -- selene: allow(global_usage)
 local itStudio = if _G.RBXM_PULL_HOST == "cloud" then JestGlobals.it.skip else JestGlobals.it
 
+local PATH = "ServerScriptService/PluginTestSystems"
+local MAIN = "refs/heads/main"
+local A, B, C = string.rep("a", 40), string.rep("b", 40), string.rep("c", 40)
+-- Another collaborator's user ID. No account has it, so nothing can depend on looking up a name.
+local OTHER = 9007199254740991
+
+local hub, plugin
+
 local function collaboratorSaves(repo: string, channel: string, allowedRef: string)
 	Marker.configure(Marker.findOrCreate(game), { repo = repo, channel = channel, allowedRef = allowedRef })
 	task.wait()
 end
 
-local function shows(gui: Instance, text: string): boolean
-	for _, d in gui:GetDescendants() do
+local function shows(text: string): boolean
+	for _, d in plugin.gui:GetDescendants() do
 		if d:IsA("TextLabel") and string.find(d.Text, text, 1, true) then
 			return true
 		end
@@ -29,9 +37,46 @@ local function shows(gui: Instance, text: string): boolean
 	return false
 end
 
-describe("Settings fields in Team Create", function()
-	local plugin
+local function waitUntilShown(text: string)
+	local deadline = os.clock() + 4
+	while not shows(text) do
+		if os.clock() > deadline then
+			error(`the widget never showed '{text}'`)
+		end
+		task.wait()
+	end
+end
 
+local function managed(): Instance?
+	return ServerScriptService:FindFirstChild("PluginTestSystems")
+end
+
+local function appliedCommit(): string?
+	return Marker.read(Marker.findOrCreate(game)).commit
+end
+
+-- Starts the plugin with its widget open.
+local function start()
+	plugin = Helpers.startPlugin(hub.source)
+	plugin.gui.Enabled = true
+	task.wait()
+end
+
+beforeEach(function()
+	Helpers.cleanup({ PATH })
+	Lease.REPLICATION_SECONDS = 0
+	hub = Helpers.fakeGitHub(PATH)
+end)
+
+afterEach(function()
+	if plugin then
+		plugin.stop()
+		plugin = nil
+	end
+	Helpers.cleanup({ PATH })
+end)
+
+describe("Settings fields in Team Create", function()
 	local function box(placeholder: string): TextBox
 		for _, d in plugin.gui:GetDescendants() do
 			if d:IsA("TextBox") and d.PlaceholderText == placeholder then
@@ -49,27 +94,9 @@ describe("Settings fields in Team Create", function()
 		return { box("owner/name").Text, box("dev-latest").Text, box("refs/heads/main").Text }
 	end
 
-	local function start()
-		local _, manifest = Helpers.build({ { path = "ServerScriptService/PluginTestSystems" } })
-		plugin = Helpers.startPlugin({
-			getManifest = function()
-				return { unchanged = false, release = { manifest = manifest, artifactAssetId = 1 } }
-			end,
-			getArtifact = function()
-				error("nothing here syncs")
-			end,
-		})
-		plugin.gui.Enabled = true
-		task.wait()
-	end
-
 	beforeEach(function()
-		Helpers.cleanup()
-	end)
-
-	afterEach(function()
-		plugin.stop()
-		Helpers.cleanup()
+		hub.publish("dev-latest", A)
+		hub.publish("beta", B)
 	end)
 
 	itStudio("show what another collaborator saved while the panel was closed", function()
@@ -143,11 +170,11 @@ describe("Settings fields in Team Create", function()
 
 	itStudio("fill in, and the channel is checked, when another collaborator sets the place up", function()
 		start()
-		expect(shows(plugin.gui, "isn't set up")).toBe(true)
+		expect(shows("isn't set up")).toBe(true)
 		expect(shown()).toEqual({ "", "dev-latest", "refs/heads/main" })
 
 		collaboratorSaves("o/r", "beta", "refs/heads/main")
-		expect(shows(plugin.gui, "Dev is behind")).toBe(true)
+		expect(shows("Dev is behind")).toBe(true)
 		expect(shown()).toEqual({ "o/r", "beta", "refs/heads/main" })
 	end)
 
@@ -155,71 +182,80 @@ describe("Settings fields in Team Create", function()
 		start()
 		Marker.findOrCreate(game)
 		task.wait()
-		expect(shows(plugin.gui, "isn't set up")).toBe(true)
+		expect(shows("isn't set up")).toBe(true)
 
 		collaboratorSaves("o/r", "beta", "refs/heads/main")
-		expect(shows(plugin.gui, "Dev is behind")).toBe(true)
+		expect(shows("Dev is behind")).toBe(true)
 		expect(shown()).toEqual({ "o/r", "beta", "refs/heads/main" })
 	end)
 end)
 
 describe("Syncing while someone else is syncing", function()
-	local PATH = "ServerScriptService/PluginTestSystems"
-	-- No account has this ID, so the message can't depend on looking up a name.
-	local OTHER = 9007199254740991
-	local plugin
-
-	local function waitUntilShown(text: string)
-		local deadline = os.clock() + 4
-		while not shows(plugin.gui, text) do
-			if os.clock() > deadline then
-				error(`the widget never showed '{text}'`)
-			end
-			task.wait()
-		end
-	end
-
-	beforeEach(function()
-		Helpers.cleanup({ PATH })
-		Lease.REPLICATION_SECONDS = 0
-	end)
-
-	afterEach(function()
-		plugin.stop()
-		Helpers.cleanup({ PATH })
-	end)
-
 	itStudio("says who is syncing, and works once they finish", function()
-		collaboratorSaves("o/r", "dev-latest", "refs/heads/main")
+		collaboratorSaves("o/r", "dev-latest", MAIN)
 		local marker = Marker.findOrCreate(game)
-		local rbxm, manifest = Helpers.build({ { path = PATH } })
-		plugin = Helpers.startPlugin({
-			getManifest = function()
-				return { unchanged = false, release = { manifest = manifest, artifactAssetId = 1 } }
-			end,
-			getArtifact = function()
-				return rbxm
-			end,
-		})
-		plugin.gui.Enabled = true
+		hub.publish("dev-latest", A)
+		start()
 		waitUntilShown("Dev is behind")
 
 		Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
 		plugin.callbacks.onSync()
 		waitUntilShown(`Sync didn't run: user {OTHER} is syncing this place.`)
-		expect(ServerScriptService:FindFirstChild("PluginTestSystems")).toBeNil()
+		expect(managed()).toBeNil()
 
 		Marker.writeLease(marker, nil)
 		waitUntilShown("Dev is behind")
 		plugin.callbacks.onSync()
 		waitUntilShown("Up to date.")
-		local synced = ServerScriptService:FindFirstChild("PluginTestSystems")
+		local synced = managed()
 		expect(synced).never.toBeNil()
 
 		Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
 		plugin.callbacks.onResync()
 		plugin.callbacks.onResync() -- the second click confirms
 		waitUntilShown(`Re-sync didn't run: user {OTHER} is syncing this place.`)
-		expect(ServerScriptService:FindFirstChild("PluginTestSystems")).toBe(synced)
+		expect(managed()).toBe(synced)
+	end)
+end)
+
+describe("Sync now after another collaborator changed the place", function()
+	beforeEach(function()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+	end)
+
+	itStudio("applies the channel they switched to, not the one checked before", function()
+		hub.publish("dev-latest", A)
+		hub.publish("beta", B)
+		start()
+		waitUntilShown("nothing → aaaaaaa")
+
+		collaboratorSaves("o/r", "beta", MAIN)
+		waitUntilShown("nothing → bbbbbbb")
+		plugin.callbacks.onSync()
+		waitUntilShown("Up to date.")
+		expect(appliedCommit()).toBe(B)
+	end)
+
+	itStudio("notices a switch that arrives while the old channel is being checked", function()
+		hub.publish("dev-latest", A)
+		hub.publish("beta", B)
+		hub.latency = 0.2
+		start()
+		collaboratorSaves("o/r", "beta", MAIN)
+		waitUntilShown("nothing → bbbbbbb")
+	end)
+
+	itStudio("has nothing to do once they synced a newer build", function()
+		hub.publish("dev-latest", B)
+		start()
+		waitUntilShown("nothing → bbbbbbb")
+
+		hub.publish("dev-latest", C)
+		Marker.findOrCreate(game):SetAttribute("Commit", C)
+		waitUntilShown("Up to date.")
+		plugin.callbacks.onSync()
+		task.wait(0.1)
+		expect(appliedCommit()).toBe(C)
+		expect(managed()).toBeNil()
 	end)
 end)

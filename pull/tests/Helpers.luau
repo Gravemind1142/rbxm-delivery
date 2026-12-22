@@ -89,10 +89,60 @@ function Helpers.cleanup(paths: { string }?)
 	table.clear(created)
 end
 
+-- A stand-in for GitHub's releases, holding one build of the container `path` per channel.
+function Helpers.fakeGitHub(path: string)
+	local hub = {
+		checks = 0,
+		downloads = 0,
+		-- Seconds each check takes.
+		latency = 0,
+		channels = {} :: { [string]: { rbxm: buffer, release: GitHubSource.Release } },
+	}
+	local published = 0
+
+	function hub.publish(channel: string, commit: string, ref: string?)
+		published += 1
+		local rbxm, manifest = Helpers.build({ { path = path } }, commit)
+		manifest.ref = ref or manifest.ref
+		hub.channels[channel] = {
+			rbxm = rbxm,
+			release = { manifest = manifest, artifactAssetId = published, etag = `"{published}"` },
+		}
+	end
+
+	-- Stands in for GitHubSource.new.
+	function hub.source(options: { channel: string }): Sync.Source
+		return {
+			getManifest = function(_, etag): GitHubSource.ManifestResult
+				hub.checks += 1
+				local found = hub.channels[options.channel]
+				if hub.latency > 0 then
+					task.wait(hub.latency)
+				end
+				if found == nil then
+					error(`release '{options.channel}' not found`, 0)
+				end
+				return if etag == found.release.etag
+					then { unchanged = true }
+					else { unchanged = false, release = found.release }
+			end,
+			getArtifact = function(_, release)
+				hub.downloads += 1
+				local found = hub.channels[options.channel]
+				if found == nil or found.release.artifactAssetId ~= release.artifactAssetId then
+					error("managed.rbxm not found", 0)
+				end
+				return found.rbxm
+			end,
+		}
+	end
+	return hub
+end
+
 -- Runs the real plugin script (init.server.luau) in a real dock widget, as one collaborator's
--- Studio would. `source` stands in for GitHub, and plugin settings stay in memory. `callbacks`
--- are what the widget's buttons call. Studio only.
-function Helpers.startPlugin(source: Sync.Source): {
+-- Studio would. `newSource` stands in for GitHubSource.new, and plugin settings stay in memory.
+-- `callbacks` are what the widget's buttons call. Studio only.
+function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.Source): {
 	gui: DockWidgetPluginGui,
 	view: Widget.View,
 	callbacks: Widget.Callbacks,
@@ -125,9 +175,7 @@ function Helpers.startPlugin(source: Sync.Source): {
 	local github, widget = GitHubSource :: any, Widget :: any
 	-- Never put back: the script's ServerStorage listener outlives the test, and must not reach
 	-- GitHub. Jest gives each spec file its own copy of these modules.
-	github.new = function()
-		return source
-	end
+	github.new = newSource
 	local mount = widget.mount
 	widget.mount = function(host, given)
 		callbacks = given

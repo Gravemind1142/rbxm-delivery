@@ -1,7 +1,6 @@
 --!strict
 -- Decides what the plugin shows and whether Sync now or Re-sync may run (spec §6.3, §6.5),
 -- and runs them.
--- Syncing is manual. Auto-apply by the active owner is planned (issue #1).
 
 local Apply = require(script.Parent.Apply)
 local GitHub = require(script.Parent.GitHubSource)
@@ -32,6 +31,12 @@ export type Source = {
 	getManifest: (self: any, etag: string?) -> GitHub.ManifestResult,
 	getArtifact: (self: any, release: GitHub.Release) -> buffer,
 }
+
+-- What the source answered about a channel. A failure is data here, for the widget to show.
+export type Fetched =
+	{ kind: "release", release: GitHub.Release }
+	| { kind: "unchanged" } -- still the release whose ETag was sent
+	| { kind: "failed", message: string }
 
 local Sync = {}
 
@@ -92,33 +97,83 @@ function Sync.releaseStatus(state: Marker.State, release: GitHub.Release): Statu
 	}
 end
 
+-- Status when the source couldn't give us a release.
+function Sync.failedStatus(state: Marker.State, message: string): Status
+	local refused = string.find(message, Apply.Manifest.UNKNOWN_SCHEMA, 1, true) ~= nil
+	return {
+		kind = if refused then "refused" else "error",
+		message = if refused
+			then `The channel's build needs a newer rbxm-pull ({message}). Update rbxm-pull in Manage Plugins.`
+			else message,
+		canSync = false,
+		state = state,
+	}
+end
+
+-- Whether `status` says that this plugin can't sync the place.
+function Sync.isProblem(status: Status): boolean
+	return status.kind == "error" or status.kind == "refused" or status.kind == "readOnly"
+end
+
+local function sameChannel(a: Marker.State, b: Marker.State): boolean
+	return a.repo == b.repo and a.channel == b.channel
+end
+
+-- The release `last` found, if a marker in `state` still follows the channel it came from.
+function Sync.knownRelease(last: Status?, state: Marker.State): GitHub.Release?
+	return if last and last.state and sameChannel(last.state, state) then last.release else nil
+end
+
+-- What `status` becomes for a marker that is now in `state`, without asking the source. Nil if
+-- only the source can tell: the marker follows another channel, or someone synced a build that
+-- `status` doesn't know and that may be newer than the one it found.
+function Sync.follow(status: Status?, state: Marker.State?): Status?
+	local blocked = Sync.localStatus(state)
+	if blocked then
+		return blocked
+	end
+	local now = state :: Marker.State
+	local before = status and status.state
+	if status == nil or before == nil or status.kind == "readOnly" or not sameChannel(before, now) then
+		return nil
+	end
+	local release = status.release
+	if release == nil then
+		return status
+	elseif now.commit ~= before.commit and now.commit ~= release.manifest.commit then
+		return nil
+	end
+	return Sync.releaseStatus(now, release)
+end
+
+-- Asks the source for its release, or whether it changed since `etag`. Never errors.
+function Sync.fetch(source: Source, etag: string?): Fetched
+	local ok, result = pcall(function(): any
+		return source:getManifest(etag)
+	end)
+	if not ok then
+		return { kind = "failed", message = tostring(result) }
+	end
+	return if result.unchanged then { kind = "unchanged" } else { kind = "release", release = result.release }
+end
+
 -- Full status: marker, then the source. Never errors; failures become `error`/`refused`.
-function Sync.check(dataModel: Instance, source: Source): Status
+-- `last` is the previous status, so that an unchanged release isn't fetched again.
+function Sync.check(dataModel: Instance, source: Source, last: Status?): Status
 	local marker = Marker.find(dataModel)
 	local state = if marker then Marker.read(marker) else nil
 	local early = Sync.localStatus(state)
 	if early then
 		return early
 	end
-	local known = state :: Marker.State
+	local now = state :: Marker.State
 
-	local ok, result = pcall(function()
-		return source:getManifest(nil)
-	end)
-	if not ok then
-		local message = tostring(result)
-		local refused = string.find(message, Apply.Manifest.UNKNOWN_SCHEMA, 1, true) ~= nil
-		return {
-			kind = if refused then "refused" else "error",
-			message = if refused
-				then `The channel's build needs a newer rbxm-pull ({message}). Update rbxm-pull in Manage Plugins.`
-				else message,
-			canSync = false,
-			state = known,
-		}
+	local known = Sync.knownRelease(last, now)
+	local fetched = Sync.fetch(source, known and known.etag)
+	if fetched.kind == "failed" then
+		return Sync.failedStatus(now, fetched.message)
 	end
-	local fetched = result :: any
-	return Sync.releaseStatus(known, fetched.release)
+	return Sync.releaseStatus(now, if fetched.kind == "release" then fetched.release else known :: GitHub.Release)
 end
 
 export type SyncOptions = {
@@ -135,6 +190,7 @@ export type Outcome =
 	{ kind: "applied", result: Apply.Result }
 	| { kind: "alreadyApplied" } -- someone else applied this build since `status`
 	| { kind: "leased", holder: number } -- this other user is applying, so nothing was done
+	| { kind: "changed" } -- the marker changed since `status`, so nothing was done
 
 -- The marker and its state. Errors if this plugin may not write to it.
 local function writableMarker(dataModel: Instance): (Configuration, Marker.State)
@@ -148,8 +204,8 @@ local function writableMarker(dataModel: Instance): (Configuration, Marker.State
 end
 
 -- Downloads and verifies the release `status` describes, then applies it while holding the
--- sync lease. Reads the marker again once it has the lease, so a sync someone else finished
--- meanwhile isn't applied twice.
+-- sync lease. Reads the marker again once it has the lease, so it never applies a build twice,
+-- rolls back one that someone else synced meanwhile, or applies from a channel the place left.
 function Sync.syncNow(dataModel: Instance, source: Source, status: Status, options: SyncOptions): Outcome
 	local allowed = if options.resync then status.canResync == true else status.canSync
 	if not allowed or status.release == nil then
@@ -163,12 +219,11 @@ function Sync.syncNow(dataModel: Instance, source: Source, status: Status, optio
 	local marker = writableMarker(dataModel)
 	local holder, outcome = Lease.hold(marker, options.appliedBy, function(): Outcome
 		local _, state = writableMarker(dataModel)
-		local applied = state.commit == release.manifest.commit
-		if options.resync and not applied then
-			-- Someone synced another build meanwhile; re-applying this one would roll it back.
-			error("the place changed since the last check; check again", 0)
-		elseif not options.resync and applied then
+		local current = Sync.follow(status, state)
+		if current and current.kind == "upToDate" and not options.resync then
 			return { kind = "alreadyApplied" }
+		elseif current == nil or not (if options.resync then current.canResync else current.canSync) then
+			return { kind = "changed" }
 		end
 		return {
 			kind = "applied",

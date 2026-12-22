@@ -73,11 +73,10 @@ end
 local function render()
 	local state = currentState()
 	local manifest = if status and status.release then status.release.manifest else nil
-	local kind = if status then status.kind else nil
 	view.setStatus(
 		Format.statusLine(state, manifest, os.time()),
 		if status then status.message else "Checking…",
-		kind == "error" or kind == "refused" or kind == "readOnly"
+		status ~= nil and Sync.isProblem(status)
 	)
 	view.setSyncEnabled(not busy and status ~= nil and status.canSync, if syncing then "Syncing…" else nil)
 	local canResync = status ~= nil and status.canResync == true
@@ -93,7 +92,7 @@ local function render()
 	)
 	view.setSettingsEditable(state == nil or Marker.canWrite(state))
 	view.fillSettings(settingsValues(state))
-	if kind == "notSetUp" then
+	if status and status.kind == "notSetUp" then
 		view.showSettings()
 	end
 end
@@ -109,6 +108,8 @@ local function userName(userId: number): string
 	return if ok then name else `user {userId}`
 end
 
+local onMarkerChanged: () -> ()
+
 local function check()
 	if busy then
 		return
@@ -123,11 +124,11 @@ local function check()
 		else
 			local ok, source = pcall(sourceFor, state :: Marker.State)
 			status = if ok
-				then Sync.check(game, source)
-				else { kind = "error", message = tostring(source), canSync = false, state = state }
+				then Sync.check(game, source, status)
+				else Sync.failedStatus(state :: Marker.State, tostring(source))
 		end
 		busy = false
-		render()
+		onMarkerChanged() -- it may have, while the source was answering
 	end)
 end
 
@@ -136,14 +137,14 @@ local function apply(resync: boolean)
 		reportProblem("Stop the playtest first: rbxm-pull never applies during a playtest.")
 		return
 	end
+	local applying = status :: Sync.Status
 	busy = true
 	syncing = true
 	confirmingResync = false
 	render()
 	task.spawn(function()
 		local ok, outcome = pcall(function()
-			local state = currentState() :: Marker.State
-			return Sync.syncNow(game, sourceFor(state), status :: Sync.Status, {
+			return Sync.syncNow(game, sourceFor(applying.state :: Marker.State), applying, {
 				appliedBy = StudioService:GetUserId(),
 				resync = resync,
 			})
@@ -153,6 +154,8 @@ local function apply(resync: boolean)
 			reportProblem(`{verb} failed: {outcome}`)
 		elseif outcome.kind == "leased" then
 			reportProblem(`{verb} didn't run: {userName(outcome.holder)} is syncing this place. Try again in a minute.`)
+		elseif outcome.kind == "changed" then
+			reportProblem(`{verb} didn't run: the place's build or channel changed since the last check. Try again.`)
 		elseif outcome.kind == "alreadyApplied" then
 			view.setLastResult("Already synced by someone else.", false)
 		else
@@ -162,7 +165,6 @@ local function apply(resync: boolean)
 		end
 		busy = false
 		syncing = false
-		status = nil
 		check()
 	end)
 end
@@ -242,16 +244,15 @@ gui:GetPropertyChangedSignal("Enabled"):Connect(function()
 	end
 end)
 
--- Another collaborator syncing or changing settings updates this widget without a fetch, unless
--- the place wasn't set up: they may just have done that, so check the channel.
-local function onMarkerChanged()
-	if status and status.kind == "notSetUp" then
-		check()
-		return
-	end
-	if status and status.release and status.kind ~= "readOnly" then
-		local state = currentState()
-		status = Sync.localStatus(state) or Sync.releaseStatus(state :: Marker.State, status.release)
+-- Brings the status in line with the marker after another collaborator synced or changed the
+-- settings. It asks the channel only if what we know about it doesn't cover the change.
+function onMarkerChanged()
+	if not busy then
+		status = Sync.follow(status, currentState())
+		if status == nil then
+			check()
+			return
+		end
 	end
 	render()
 end

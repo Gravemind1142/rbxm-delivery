@@ -19,6 +19,9 @@ together.
 - **Everyone who uses rbxm-pull in a place should update together.** The marker protocol is
   now 2. After the first sync with this version, rbxm-pull 0.2.0 and older can't sync or
   change settings in that place until they are updated.
+- When another collaborator switches the channel or syncs a build your widget hasn't seen,
+  rbxm-pull checks the channel again. Before, **Sync now** could apply the old channel's build
+  or put an older build over theirs.
 - The publish Action works on Windows runners whose Git Bash has no `unzip`, such as the
   December 2026 `windows-latest` image.
 
