@@ -91,6 +91,12 @@ local function render()
 	end
 end
 
+-- The widget only keeps the last result, so problems also go to Output.
+local function reportProblem(text: string)
+	warn(`[rbxm-pull] {text}`)
+	view.setLastResult(text, true)
+end
+
 local function check()
 	if busy then
 		return
@@ -115,7 +121,7 @@ end
 
 local function apply(resync: boolean)
 	if RunService:IsRunning() then
-		view.setLastResult("Stop the playtest first: rbxm-pull never applies during a playtest.")
+		reportProblem("Stop the playtest first: rbxm-pull never applies during a playtest.")
 		return
 	end
 	busy = true
@@ -132,11 +138,12 @@ local function apply(resync: boolean)
 		end)
 		local verb = if resync then "Re-sync" else "Sync"
 		if not ok then
-			view.setLastResult(`{verb} failed: {result}`)
+			reportProblem(`{verb} failed: {result}`)
 		elseif result == nil then
-			view.setLastResult("Already synced by someone else.")
+			view.setLastResult("Already synced by someone else.", false)
 		else
-			view.setLastResult(`{if resync then "Re-synced. " else ""}{Format.result(result)}`)
+			print(`[rbxm-pull] {Format.result(result)}`)
+			view.setLastResult(`{if resync then "Re-synced. " else ""}{Format.result(result)}`, false)
 		end
 		busy = false
 		syncing = false
@@ -161,7 +168,8 @@ local function resync()
 		local manifest = (status.release :: GitHubSource.Release).manifest
 		view.setLastResult(
 			`Re-sync replaces every managed container with build {string.sub(manifest.commit, 1, 7)}, `
-				.. "discarding Studio edits to them. Click Confirm re-sync to go ahead (Ctrl+Z undoes it)."
+				.. "discarding Studio edits to them. Click Confirm re-sync to go ahead (Ctrl+Z undoes it).",
+			false
 		)
 		render()
 		return
@@ -174,16 +182,16 @@ local function saveSettings(values: { repo: string, channel: string, allowedRef:
 	local channel = string.match(values.channel, "^%s*(.-)%s*$") :: string
 	local allowedRef = string.match(values.allowedRef, "^%s*(.-)%s*$") :: string
 	if not string.match(repo, "^[%w%-%._]+/[%w%-%._]+$") then
-		view.setLastResult("Repository must look like owner/name.")
+		reportProblem("Repository must look like owner/name.")
 		return
 	elseif channel == "" or string.sub(allowedRef, 1, 5) ~= "refs/" then
-		view.setLastResult("Channel is required, and the allowed ref must be a full ref like refs/heads/main.")
+		reportProblem("Channel is required, and the allowed ref must be a full ref like refs/heads/main.")
 		return
 	end
 
 	local state = currentState()
 	if state and not Marker.canWrite(state) then
-		view.setLastResult("This place's settings belong to a newer rbxm-pull. Update rbxm-pull first.")
+		reportProblem("This place's settings belong to a newer rbxm-pull. Update rbxm-pull first.")
 		return
 	end
 	if values.token then
@@ -196,7 +204,7 @@ local function saveSettings(values: { repo: string, channel: string, allowedRef:
 		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end
 	view.showSettings(false)
-	view.setLastResult("Settings saved.")
+	view.setLastResult("Settings saved.", false)
 	status = nil
 	check()
 end
