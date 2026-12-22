@@ -41,6 +41,7 @@ end
 
 local cli = require("@batteries/cli")
 local glob = require("@batteries/glob")
+local richterm = require("@batteries/richterm")
 
 export type Parser = cli.Parser
 
@@ -48,6 +49,10 @@ task.exe = if system.win32 then ".exe" else ""
 
 -- The lute running this script, so tasks use the pinned version.
 task.lute = pathlib.format(process.execPath())
+
+function task.printError(message: string)
+	io.ewrite(richterm.red(`error: {message}`) .. "\n")
+end
 
 -- Parses a task's arguments: call it with the script's own `...`. `declare` adds the task's
 -- arguments to the parser, and every task gets --help (-h), which prints `description` and the
@@ -81,7 +86,8 @@ function task.parse(description: string, declare: ((Parser) -> ())?, ...: string
 		message = `Unexpected argument: {extra[1]}`
 	end
 	if message then
-		io.ewrite(`error: {message}\n{usage}\n`)
+		task.printError(message)
+		io.ewrite(`{usage}\n`)
 		process.exit(2)
 	end
 	return parser
@@ -94,13 +100,13 @@ function task.run(command: { string }, dir: string?): boolean
 	if shown[1] == task.lute then
 		shown[1] = "lute"
 	end
-	io.write(`> {if dir then `(in {dir}) ` else ""}{table.concat(shown, " ")}\n`)
+	io.write(richterm.dim(`> {if dir then `(in {dir}) ` else ""}{table.concat(shown, " ")}`) .. "\n")
 	local cwd = if dir then pathlib.format(pathlib.join(task.root, dir)) else task.root
 	local ok, result = pcall(function()
 		return process.run(command, { cwd = cwd, stdio = "inherit" })
 	end)
 	if not ok then
-		io.ewrite(`error: couldn't run '{command[1]}' (is it installed? try 'foreman install'): {result}\n`)
+		task.printError(`couldn't run '{command[1]}' (is it installed? try 'foreman install'): {result}`)
 		return false
 	end
 	return result.ok

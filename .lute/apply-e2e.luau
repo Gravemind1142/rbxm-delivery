@@ -56,7 +56,7 @@ local command = {
 if cloud then
 	for _, name in { "ROBLOX_API_KEY", "ROBLOX_UNIVERSE_ID", "ROBLOX_PLACE_ID" } do
 		if (process.env[name] or "") == "" then
-			print(`apply-e2e --cloud: set {name}`)
+			task.printError(`apply-e2e --cloud: set {name}`)
 			process.exit(2)
 		end
 	end

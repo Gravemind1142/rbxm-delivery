@@ -27,7 +27,7 @@ if cloud then
 		end
 	end
 	if #missing > 0 then
-		print(`pull-tests --cloud: set {table.concat(missing, ", ")}`)
+		task.printError(`pull-tests --cloud: set {table.concat(missing, ", ")}`)
 		process.exit(2)
 	end
 end
