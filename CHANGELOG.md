@@ -13,6 +13,8 @@ together.
   overwrote the other person's settings. When someone else sets the place up, your widget
   checks the channel by itself
   ([#10](https://github.com/Gravemind1142/rbxm-delivery/issues/10)).
+- The publish Action works on Windows runners whose Git Bash has no `unzip`, such as the
+  December 2026 `windows-latest` image.
 
 ## 0.2.0
 
