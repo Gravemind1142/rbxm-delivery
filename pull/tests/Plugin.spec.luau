@@ -133,7 +133,11 @@ describe("Settings fields in Team Create", function()
 
 	itStudio("leave a focused field alone until it loses focus", function()
 		collaboratorSaves("o/r", "dev-latest", "refs/heads/main")
-		start()
+		plugin = Helpers.startPlugin(hub.source)
+		plugin.gui.Enabled = true
+		-- Studio focuses the widget's window a few frames after it opens, which takes the focus
+		-- off any field that already has it.
+		plugin.gui.WindowFocused:Wait()
 		plugin.view.toggleSettings()
 		local channel = box("dev-latest")
 		channel:CaptureFocus()
