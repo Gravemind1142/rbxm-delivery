@@ -8,6 +8,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local StudioService = game:GetService("StudioService")
 
+local CreatorStore = require(script.CreatorStore)
 local Format = require(script.Format)
 local GitHubSource = require(script.GitHubSource)
 local Poll = require(script.Poll)
@@ -382,6 +383,22 @@ task.spawn(function()
 end)
 if gui.Enabled then
 	check()
+end
+
+-- Only a copy from the Creator Store that knows when it was built can tell if the store has a
+-- newer one. A playtest's copies of the place leave it to the place itself.
+local assetId = CreatorStore.assetId(plugin.Name)
+local builtAt = script:GetAttribute("BuiltAt")
+if assetId and typeof(builtAt) == "number" and not RunService:IsRunning() then
+	task.spawn(function()
+		while polling do
+			if CreatorStore.isNewer(builtAt, CreatorStore.updatedAt(assetId), CreatorStore.UPLOAD_SECONDS) then
+				view.showUpdateAvailable()
+				return
+			end
+			task.wait(CreatorStore.CHECK_SECONDS)
+		end
+	end)
 end
 
 plugin.Unloading:Connect(function()

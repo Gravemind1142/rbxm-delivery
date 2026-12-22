@@ -6,6 +6,7 @@ local SerializationService = game:GetService("SerializationService")
 local ServerStorage = game:GetService("ServerStorage")
 
 local Apply = require(ReplicatedStorage.RbxmPull.Apply)
+local CreatorStore = require(ReplicatedStorage.RbxmPull.CreatorStore)
 local GitHubSource = require(ReplicatedStorage.RbxmPull.GitHubSource)
 local Paths = require(ReplicatedStorage.RbxmPull.Apply.Paths)
 local Sync = require(ReplicatedStorage.RbxmPull.Sync)
@@ -158,8 +159,13 @@ end
 
 -- Runs the real plugin script (init.server.luau) in a real dock widget, as one collaborator's
 -- Studio would. `newSource` stands in for GitHubSource.new, and plugin settings stay in memory.
--- `callbacks` are what the widget's buttons call. Studio only.
-function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.Source): {
+-- `callbacks` are what the widget's buttons call. `store` makes it a copy from the Creator Store
+-- (or whatever Studio's `name` for it says), with its build time, and stands in for the store.
+-- Without it, the plugin is a file in the plugins folder. Studio only.
+function Helpers.startPlugin(
+	newSource: (options: GitHubSource.Options) -> Sync.Source,
+	store: { name: string, builtAt: number?, productInfo: (assetId: number) -> any }?
+): {
 	button: PluginToolbarButton,
 	gui: DockWidgetPluginGui,
 	view: Widget.View,
@@ -172,6 +178,7 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	local unloading = Instance.new("BindableEvent")
 	local button, gui, view, callbacks
 	local plugin = {
+		Name = if store then store.name else "user_RbxmPull.rbxm",
 		Unloading = unloading.Event,
 		CreateToolbar = function(_, name)
 			local toolbar = real:CreateToolbar(name)
@@ -201,7 +208,12 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	local github, widget = GitHubSource :: any, Widget :: any
 	-- Never put back: a check may outlive the test, and must not reach GitHub. Jest gives each
 	-- spec file its own copy of these modules.
-	github.new = newSource
+	github.new = newSource;
+	(CreatorStore :: any).productInfo = if store
+		then store.productInfo
+		else function()
+			error("a local plugin asked the Creator Store")
+		end
 	local mount = widget.mount
 	widget.mount = function(host, given)
 		callbacks = given
@@ -209,6 +221,7 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 		return view
 	end
 	local script = ReplicatedStorage.RbxmPull
+	script:SetAttribute("BuiltAt", if store then store.builtAt else nil)
 	local main =
 		Helpers.module(ReplicatedStorage, "RbxmPullMain", `return function(plugin, script)\n{script.Source}\nend`)
 	local run = (require :: any)(main)

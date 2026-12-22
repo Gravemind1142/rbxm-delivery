@@ -271,6 +271,9 @@ The last result is dimmed text, or Studio's error colour when a sync or a settin
 failed or was refused. Those failures also go to Output as `[rbxm-pull] ...` warnings, and each successful
 sync prints a line with its commit.
 
+Below the last result, the widget says "Update available" if the Creator Store has a newer
+rbxm-pull (§6.5).
+
 ### 6.5 Plugin versions
 
 Collaborators may run different plugin versions: Studio only updates a plugin when the
@@ -284,6 +287,30 @@ user clicks **Update** in Manage Plugins.
   `Protocol` can't sync or change settings and says "Update rbxm-pull in Manage Plugins".
   This keeps an old plugin from writing state a newer one depends on. A plugin with protocol 1
   ignores the lease, but only until the first apply with protocol 2 makes it read-only.
+- **Update available.** A plugin installed from the Creator Store asks it for the asset's
+  `Updated` time (`MarketplaceService:GetProductInfoAsync`) when the place opens, and then every 6
+  hours. If the asset is newer than the running plugin, the widget says so and where to click.
+  The sync status, the icon and Output stay as they are. A failed lookup shows nothing.
+
+How a plugin tells that its asset is newer:
+
+- **Its asset ID** is in `plugin.Name`. Studio names a plugin from the store `cloud_<asset ID>` and a
+  file in the plugins folder `user_<file name>`. A plugin with any other name than the first never
+  asks.
+- **Its build time** is the `BuiltAt` attribute (unix seconds) that `lute build-plugin` sets on the
+  plugin's script. A plugin without it, such as one built with `rojo build pull`, never asks either.
+- **The tolerance.** A build is uploaded after it was built, so an asset is always newer than its
+  own build. The widget only counts one that is more than 24 hours newer
+  (`CreatorStore.UPLOAD_SECONDS`).
+
+The tolerance is a guess until rbxm-pull is on the store. If it is too short, everyone who is up to
+date is told to update. If it is too long, a version published within 24 hours of the last one's
+build is only announced once there is another. To keep the notice right:
+
+- Upload a build within 24 hours of building it.
+- Editing the asset's name or description may also change `Updated`, going by reports from other
+  creators. If it does, everyone sees the notice until they install a build made after the edit, so
+  publish a fresh build when you edit the listing.
 
 ### 6.6 Permissions
 

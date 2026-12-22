@@ -7,6 +7,7 @@ local JestGlobals = require(ReplicatedStorage.DevPackages.JestGlobals)
 local describe, expect = JestGlobals.describe, JestGlobals.expect
 local beforeEach, afterEach = JestGlobals.beforeEach, JestGlobals.afterEach
 
+local CreatorStore = require(ReplicatedStorage.RbxmPull.CreatorStore)
 local Lease = require(ReplicatedStorage.RbxmPull.Lease)
 local Marker = require(ReplicatedStorage.RbxmPull.Apply.Marker)
 local Poll = require(ReplicatedStorage.RbxmPull.Poll)
@@ -31,7 +32,7 @@ end
 
 local function shows(text: string): boolean
 	for _, d in plugin.gui:GetDescendants() do
-		if d:IsA("TextLabel") and string.find(d.Text, text, 1, true) then
+		if d:IsA("TextLabel") and d.Visible and string.find(d.Text, text, 1, true) then
 			return true
 		end
 	end
@@ -581,4 +582,130 @@ describe("Automatic syncing", function()
 			expect(shows("You are the active sync owner")).toBe(false)
 		end)
 	end
+end)
+
+describe("Update available", function()
+	local BUILT_AT = 1797900000
+	local NOTICE = "Update available: the Creator Store has a newer rbxm-pull."
+	local store
+
+	local function updated(secondsAfterBuild: number)
+		return function()
+			return { Updated = DateTime.fromUnixTimestamp(BUILT_AT + secondsAfterBuild):ToIsoDate() }
+		end
+	end
+	local LATER = CreatorStore.UPLOAD_SECONDS + 60
+
+	local function launch()
+		plugin = Helpers.startPlugin(hub.source, {
+			name = store.name,
+			builtAt = store.builtAt,
+			productInfo = function(assetId)
+				store.asked += 1
+				store.assetId = assetId
+				return store.answer()
+			end,
+		})
+	end
+
+	-- Starts the plugin in a place that is behind, and waits until it shows that.
+	local function startBehind()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		hub.publish("dev-latest", A)
+		launch()
+		plugin.gui.Enabled = true
+		waitUntilShown("Dev is behind")
+	end
+
+	beforeEach(function()
+		CreatorStore.CHECK_SECONDS = 0.1
+		store = { name = "cloud_123", builtAt = BUILT_AT, answer = updated(LATER), asked = 0 }
+	end)
+
+	itStudio("is shown next to the sync status when the store has a newer rbxm-pull", function()
+		startBehind()
+		waitUntilShown(NOTICE)
+		expect(store.assetId).toBe(123)
+		expect(shows("click Update")).toBe(true)
+		expect(shows("Dev is behind: nothing → aaaaaaa")).toBe(true)
+
+		plugin.callbacks.onSync()
+		waitUntilShown("Synced aaaaaaa")
+		waitUntilShown("Up to date.")
+		expect(shows(NOTICE)).toBe(true)
+	end)
+
+	itStudio("appears in a place that stays open, once a newer one is published", function()
+		store.answer = updated(60)
+		startBehind()
+		task.wait(0.3)
+		expect(store.asked).toBeGreaterThan(1)
+		expect(shows(NOTICE)).toBe(false)
+
+		store.answer = updated(LATER)
+		waitUntilShown(NOTICE)
+	end)
+
+	for name, answer in
+		{
+			["the store has this build"] = updated(60),
+			["the store has an older build"] = updated(-60),
+			["the lookup fails"] = function()
+				error("MarketplaceService:getProductInfo() failed because HTTP 404")
+			end,
+			["the lookup never ends"] = function()
+				return coroutine.yield()
+			end,
+		}
+	do
+		itStudio(`isn't shown when {name}`, function()
+			store.answer = answer
+			startBehind()
+			task.wait(0.3)
+			expect(store.asked).toBeGreaterThan(0)
+			expect(shows(NOTICE)).toBe(false)
+			expect(shows("Dev is behind: nothing → aaaaaaa")).toBe(true)
+			expect(shows("404")).toBe(false)
+		end)
+	end
+
+	itStudio("is never looked up by a plugin that isn't from the store", function()
+		store.name = "user_RbxmPull.rbxm"
+		startBehind()
+		task.wait(0.3)
+		expect(store.asked).toBe(0)
+		expect(shows(NOTICE)).toBe(false)
+	end)
+
+	itStudio("is never looked up by a plugin that doesn't know when it was built", function()
+		store.builtAt = nil
+		startBehind()
+		task.wait(0.3)
+		expect(store.asked).toBe(0)
+		expect(shows(NOTICE)).toBe(false)
+	end)
+
+	itStudio("is left to the place itself by a playtest's copies of it", function()
+		local RunService = game:GetService("RunService")
+		RunService:Run()
+		launch()
+		task.wait(0.3)
+		local asked = store.asked
+		RunService:Pause()
+		expect(asked).toBe(0)
+	end)
+
+	itStudio("isn't looked up again on every poll", function()
+		Poll.MIN_INTERVAL_SECONDS = 0
+		Poll.MIN_INTERVAL_SECONDS_WITHOUT_TOKEN = 0
+		CreatorStore.CHECK_SECONDS = 1000
+		store.answer = updated(60)
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		Marker.findOrCreate(game):SetAttribute("IntervalSeconds", 0.1)
+		startBehind()
+		local checks = hub.checks
+		task.wait(1.6)
+		expect(hub.checks).toBeGreaterThan(checks + 1)
+		expect(store.asked).toBe(1)
+	end)
 end)
