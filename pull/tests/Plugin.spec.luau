@@ -9,6 +9,7 @@ local beforeEach, afterEach = JestGlobals.beforeEach, JestGlobals.afterEach
 
 local Lease = require(ReplicatedStorage.RbxmPull.Lease)
 local Marker = require(ReplicatedStorage.RbxmPull.Apply.Marker)
+local Poll = require(ReplicatedStorage.RbxmPull.Poll)
 local Helpers = require(ReplicatedStorage.Tests.Helpers)
 
 -- Cloud tasks have no plugins, dock widgets or Studio theme, so this runs only in Studio.
@@ -258,4 +259,183 @@ describe("Sync now after another collaborator changed the place", function()
 		expect(appliedCommit()).toBe(C)
 		expect(managed()).toBeNil()
 	end)
+end)
+
+describe("Automatic syncing", function()
+	local ME = game:GetService("StudioService"):GetUserId()
+	local marker
+
+	local function waitUntil(what: string, condition: () -> boolean)
+		local deadline = os.clock() + 6
+		while not condition() do
+			if os.clock() > deadline then
+				error(`never happened: {what}`)
+			end
+			task.wait()
+		end
+	end
+
+	-- Waits until the plugin has had `count` more chances to act.
+	local function waitForPolls(count: number)
+		local target = hub.checks + count
+		waitUntil(`{count} more polls`, function()
+			return hub.checks >= target
+		end)
+		task.wait()
+	end
+
+	local function waitUntilApplied(commit: string)
+		waitUntil(`{commit} is applied`, function()
+			return Marker.read(marker).commit == commit
+		end)
+		task.wait()
+	end
+
+	beforeEach(function()
+		Poll.MIN_INTERVAL_SECONDS = 0
+		Poll.MIN_INTERVAL_SECONDS_WITHOUT_TOKEN = 0
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		marker = Marker.findOrCreate(game)
+		marker:SetAttribute("IntervalSeconds", 0.1)
+		marker:SetAttribute("Owners", tostring(ME))
+		hub.publish("dev-latest", A)
+	end)
+
+	itStudio("applies each new build for the active owner, with the widget closed", function()
+		plugin = Helpers.startPlugin(hub.source)
+		expect(plugin.gui.Enabled).toBe(false)
+		waitUntilApplied(A)
+		expect(managed()).never.toBeNil()
+		expect(Marker.read(marker).appliedBy).toBe(ME)
+
+		hub.publish("dev-latest", B)
+		waitUntilApplied(B)
+	end)
+
+	itStudio("only shows that Dev is behind to someone who isn't an owner", function()
+		marker:SetAttribute("Owners", tostring(OTHER))
+		start()
+		waitUntilShown("Dev is behind")
+		waitForPolls(2)
+		expect(managed()).toBeNil()
+
+		plugin.callbacks.onSync()
+		waitUntilApplied(A)
+	end)
+
+	itStudio("leaves it to the first owner until they leave", function()
+		-- The only other player Studio lets a test add has user ID 0.
+		local first = (game:GetService("Players") :: any):CreateLocalPlayer(0)
+		marker:SetAttribute("Owners", `0,{ME}`)
+		start()
+		waitUntilShown("Dev is behind")
+		waitForPolls(2)
+		expect(managed()).toBeNil()
+
+		first.Parent = nil
+		waitUntilApplied(A)
+	end)
+
+	itStudio("applies nothing during a playtest, and catches up after it", function()
+		local RunService = game:GetService("RunService")
+		RunService:Run()
+		plugin = Helpers.startPlugin(hub.source)
+		task.wait(0.7) -- long enough for two polls
+		local checksWhileRunning, appliedWhileRunning = hub.checks, managed()
+		RunService:Pause()
+		expect(checksWhileRunning).toBe(0)
+		expect(appliedWhileRunning).toBeNil()
+		waitUntilApplied(A)
+	end)
+
+	itStudio("does no work while the release is unchanged", function()
+		plugin = Helpers.startPlugin(hub.source)
+		waitUntilApplied(A)
+		waitForPolls(1)
+		local container, fetches, downloads = managed(), hub.fetches, hub.downloads
+		local writes = 0
+		marker.AttributeChanged:Connect(function()
+			writes += 1
+		end)
+		waitForPolls(3)
+		expect(hub.fetches).toBe(fetches)
+		expect(hub.downloads).toBe(downloads)
+		expect(managed()).toBe(container)
+		expect(writes).toBe(0)
+	end)
+
+	itStudio("waits quietly while someone else is syncing", function()
+		Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
+		start()
+		waitUntilShown("Dev is behind")
+		waitForPolls(2)
+		expect(managed()).toBeNil()
+		expect(hub.downloads).toBe(0)
+		expect(shows("is syncing this place")).toBe(false)
+
+		Marker.writeLease(marker, nil)
+		waitUntilApplied(A)
+	end)
+
+	itStudio("doesn't keep retrying a build that fails, but applies the next one", function()
+		hub.channels["dev-latest"].rbxm = buffer.create(1)
+		start()
+		waitUntilShown("Auto-sync failed: managed.rbxm is 1 bytes")
+		waitForPolls(3)
+		expect(hub.downloads).toBe(1)
+
+		hub.publish("dev-latest", B)
+		waitUntilApplied(B)
+	end)
+
+	itStudio("follows a new interval without reopening the place", function()
+		marker:SetAttribute("IntervalSeconds", 1000)
+		plugin = Helpers.startPlugin(hub.source)
+		waitUntilApplied(A)
+		hub.publish("dev-latest", B)
+		task.wait(1.2)
+		expect(Marker.read(marker).commit).toBe(A)
+
+		marker:SetAttribute("IntervalSeconds", 0.1)
+		waitUntilApplied(B)
+	end)
+
+	for _, case in
+		{
+			{
+				name = "the build is from another ref",
+				says = "only accepts refs/heads/main",
+				break_ = function()
+					hub.publish("dev-latest", B, "refs/heads/wip")
+				end,
+			},
+			{
+				name = "the build has an unknown schema version",
+				says = "needs a newer rbxm-pull",
+				break_ = function()
+					hub.failure = "unknown build.json schemaVersion 2"
+				end,
+			},
+			{
+				name = "a newer rbxm-pull synced the place",
+				says = "This place was synced by a newer rbxm-pull",
+				break_ = function()
+					marker:SetAttribute("Protocol", Marker.PROTOCOL + 1)
+				end,
+			},
+		}
+	do
+		itStudio(`tells the active owner, and nobody else, that they hold things up when {case.name}`, function()
+			case.break_()
+			start()
+			waitUntilShown(case.says)
+			expect(shows("You are the active sync owner, but this plugin can't sync.")).toBe(true)
+			expect(managed()).toBeNil()
+
+			marker:SetAttribute("Owners", tostring(OTHER))
+			task.wait()
+			expect(shows(case.says)).toBe(true)
+			expect(shows("You are the active sync owner")).toBe(false)
+		end)
+	end
 end)

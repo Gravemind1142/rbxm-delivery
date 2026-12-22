@@ -1,6 +1,7 @@
 --!strict
 -- rbxm-pull: Studio plugin that pulls a build from a GitHub release channel and applies it.
--- See docs/spec.md §6. Syncs on demand (Sync now); auto-apply is planned (issue #1).
+-- See docs/spec.md §6. Syncs on demand (Sync now), and without being asked if this user is the
+-- active owner.
 
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local Players = game:GetService("Players")
@@ -9,6 +10,7 @@ local StudioService = game:GetService("StudioService")
 
 local Format = require(script.Format)
 local GitHubSource = require(script.GitHubSource)
+local Poll = require(script.Poll)
 local Sync = require(script.Sync)
 local Widget = require(script.Widget)
 
@@ -45,6 +47,10 @@ local busy = false -- a check or sync is in flight
 local syncing = false
 -- Re-sync discards Studio edits to managed code, so it takes a second click to confirm.
 local confirmingResync = false
+-- When the last poll started (os.clock), or nil if one is due.
+local lastPoll: number? = nil
+-- The last build that failed to apply here, and when (unix seconds).
+local failed: { commit: string, at: number }? = nil
 local view: Widget.View
 
 local function currentState(): Marker.State?
@@ -58,6 +64,23 @@ local function sourceFor(state: Marker.State): GitHubSource.Source
 		channel = state.channel :: string,
 		token = getToken(state.repo),
 	})
+end
+
+-- What Poll decides from.
+local function situation(state: Marker.State?): Poll.Situation
+	local present = {}
+	for _, player in Players:GetPlayers() do
+		table.insert(present, player.UserId)
+	end
+	return {
+		state = state,
+		playtest = RunService:IsRunning(),
+		me = StudioService:GetUserId(),
+		present = present,
+		now = os.time(),
+		last = status,
+		failed = failed,
+	}
 end
 
 -- What the settings fields show for a marker's state, with defaults for what it doesn't set.
@@ -75,7 +98,7 @@ local function render()
 	local manifest = if status and status.release then status.release.manifest else nil
 	view.setStatus(
 		Format.statusLine(state, manifest, os.time()),
-		if status then status.message else "Checking…",
+		if status then Poll.stall(situation(state), status) or status.message else "Checking…",
 		status ~= nil and Sync.isProblem(status)
 	)
 	view.setSyncEnabled(not busy and status ~= nil and status.canSync, if syncing then "Syncing…" else nil)
@@ -132,7 +155,13 @@ local function check()
 	end)
 end
 
-local function apply(resync: boolean)
+local MODES = {
+	sync = { verb = "Sync", done = "Synced" },
+	resync = { verb = "Re-sync", done = "Re-synced" },
+	auto = { verb = "Auto-sync", done = "Auto-synced" },
+}
+
+local function apply(mode: "sync" | "resync" | "auto")
 	if RunService:IsRunning() then
 		reportProblem("Stop the playtest first: rbxm-pull never applies during a playtest.")
 		return
@@ -146,22 +175,30 @@ local function apply(resync: boolean)
 		local ok, outcome = pcall(function()
 			return Sync.syncNow(game, sourceFor(applying.state :: Marker.State), applying, {
 				appliedBy = StudioService:GetUserId(),
-				resync = resync,
+				resync = mode == "resync",
 			})
 		end)
-		local verb = if resync then "Re-sync" else "Sync"
+		local verb = MODES[mode].verb
 		if not ok then
+			failed = { commit = (applying.release :: GitHubSource.Release).manifest.commit, at = os.time() }
 			reportProblem(`{verb} failed: {outcome}`)
-		elseif outcome.kind == "leased" then
-			reportProblem(`{verb} didn't run: {userName(outcome.holder)} is syncing this place. Try again in a minute.`)
-		elseif outcome.kind == "changed" then
-			reportProblem(`{verb} didn't run: the place's build or channel changed since the last check. Try again.`)
-		elseif outcome.kind == "alreadyApplied" then
-			view.setLastResult("Already synced by someone else.", false)
-		else
-			local summary = Format.result(outcome.result)
+		elseif outcome.kind == "applied" then
+			local summary = Format.result(outcome.result, MODES[mode].done)
 			print(`[rbxm-pull] {summary}`)
-			view.setLastResult(`{if resync then "Re-synced. " else ""}{summary}`, false)
+			view.setLastResult(summary, false)
+		elseif mode ~= "auto" then
+			-- Nobody is waiting for an automatic sync, so it says nothing. The next poll looks again.
+			if outcome.kind == "leased" then
+				reportProblem(
+					`{verb} didn't run: {userName(outcome.holder)} is syncing this place. Try again in a minute.`
+				)
+			elseif outcome.kind == "changed" then
+				reportProblem(
+					`{verb} didn't run: the place's build or channel changed since the last check. Try again.`
+				)
+			else
+				view.setLastResult("Already synced by someone else.", false)
+			end
 		end
 		busy = false
 		syncing = false
@@ -173,7 +210,7 @@ local function syncNow()
 	if busy or status == nil or not status.canSync then
 		return
 	end
-	apply(false)
+	apply("sync")
 end
 
 local function resync()
@@ -191,7 +228,7 @@ local function resync()
 		render()
 		return
 	end
-	apply(true)
+	apply("resync")
 end
 
 local function saveSettings(values: { repo: string, channel: string, allowedRef: string, token: string? })
@@ -268,7 +305,7 @@ local function watchMarker()
 		watched = marker.AttributeChanged:Connect(onMarkerChanged)
 	end
 end
-game:GetService("ServerStorage").ChildAdded:Connect(function(child)
+local markerAdded = game:GetService("ServerStorage").ChildAdded:Connect(function(child)
 	if child.Name == Marker.NAME then
 		watchMarker()
 		onMarkerChanged()
@@ -276,8 +313,74 @@ game:GetService("ServerStorage").ChildAdded:Connect(function(child)
 end)
 watchMarker()
 
+local loggedStall: string? = nil
+
+-- Checks the channel and, if this user is the active owner, applies a new build.
+local function poll()
+	local state = currentState()
+	local decision = Poll.decide(situation(state))
+	if decision.kind == "skip" then
+		return
+	end
+	lastPoll = os.clock()
+	if decision.kind == "fetch" then
+		busy = true
+		render()
+		local ok, source = pcall(sourceFor, state :: Marker.State)
+		local fetched: Sync.Fetched = if ok
+			then Sync.fetch(source, decision.etag)
+			else { kind = "failed", message = tostring(source) }
+		busy = false
+		-- `state` is still the marker the channel was asked for. syncNow catches later changes.
+		decision = Poll.decide(situation(state), fetched)
+	end
+
+	local stall = if decision.kind == "stalled" then decision.reason else nil
+	if stall and stall ~= loggedStall then
+		warn(`[rbxm-pull] {stall}`) -- the widget may be closed
+	end
+	loggedStall = stall
+	if decision.kind ~= "skip" then
+		status = (decision :: any).status
+	end
+	if decision.kind == "apply" then
+		apply("auto")
+	else
+		onMarkerChanged()
+	end
+end
+
+local function pollIsDue(): boolean
+	if busy then
+		return false
+	elseif lastPoll == nil then
+		return true
+	end
+	local state = currentState()
+	return state ~= nil and os.clock() - lastPoll >= Poll.interval(state.intervalSeconds, getToken(state.repo) ~= nil)
+end
+
 toggle:SetActive(gui.Enabled)
 render()
+-- Polls from the moment the place opens, whether or not the widget is open. It looks at the
+-- marker twice a second, so a new interval counts at once.
+local polling = true
+task.spawn(function()
+	while polling do
+		if pollIsDue() then
+			poll()
+		end
+		task.wait(0.5)
+	end
+end)
 if gui.Enabled then
 	check()
 end
+
+plugin.Unloading:Connect(function()
+	polling = false
+	markerAdded:Disconnect()
+	if watched then
+		watched:Disconnect()
+	end
+end)

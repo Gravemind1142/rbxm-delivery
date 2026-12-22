@@ -8,7 +8,8 @@ local Marker = {}
 -- lease format or the active-owner rule. Plugins with a lower PROTOCOL than the marker's
 -- `Protocol` never write to it.
 --   1: 0.1.0
---   2: a plugin holds `SyncLease` while it applies
+--   2: a plugin holds `SyncLease` while it applies, and the active owner applies new builds
+--      without being asked
 Marker.PROTOCOL = 2
 
 Marker.NAME = "RbxmPull"

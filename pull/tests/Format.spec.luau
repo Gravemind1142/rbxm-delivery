@@ -39,5 +39,6 @@ describe("Format", function()
 			dryRun = false,
 		}
 		expect(Format.result(result)).toBe("Synced ccccccc: replaced 2, removed 1.")
+		expect(Format.result(result, "Auto-synced")).toBe("Auto-synced ccccccc: replaced 2, removed 1.")
 	end)
 end)

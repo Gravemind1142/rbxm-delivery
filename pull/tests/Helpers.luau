@@ -93,9 +93,13 @@ end
 function Helpers.fakeGitHub(path: string)
 	local hub = {
 		checks = 0,
+		-- Checks answered with the whole release, instead of "unchanged".
+		fetches = 0,
 		downloads = 0,
 		-- Seconds each check takes.
 		latency = 0,
+		-- Why checks fail, if they do.
+		failure = nil :: string?,
 		channels = {} :: { [string]: { rbxm: buffer, release: GitHubSource.Release } },
 	}
 	local published = 0
@@ -119,12 +123,16 @@ function Helpers.fakeGitHub(path: string)
 				if hub.latency > 0 then
 					task.wait(hub.latency)
 				end
-				if found == nil then
+				if hub.failure then
+					error(hub.failure, 0)
+				elseif found == nil then
 					error(`release '{options.channel}' not found`, 0)
 				end
-				return if etag == found.release.etag
-					then { unchanged = true }
-					else { unchanged = false, release = found.release }
+				if etag == found.release.etag then
+					return { unchanged = true }
+				end
+				hub.fetches += 1
+				return { unchanged = false, release = found.release }
 			end,
 			getArtifact = function(_, release)
 				hub.downloads += 1
@@ -151,8 +159,10 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	-- selene: allow(undefined_variable)
 	local real = (PluginManager :: any)():CreatePlugin()
 	local settings = {}
+	local unloading = Instance.new("BindableEvent")
 	local gui, view, callbacks
 	local plugin = {
+		Unloading = unloading.Event,
 		CreateToolbar = function(_, name)
 			return real:CreateToolbar(name)
 		end,
@@ -173,8 +183,8 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	}
 
 	local github, widget = GitHubSource :: any, Widget :: any
-	-- Never put back: the script's ServerStorage listener outlives the test, and must not reach
-	-- GitHub. Jest gives each spec file its own copy of these modules.
+	-- Never put back: a check may outlive the test, and must not reach GitHub. Jest gives each
+	-- spec file its own copy of these modules.
 	github.new = newSource
 	local mount = widget.mount
 	widget.mount = function(host, given)
@@ -194,6 +204,7 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 		view = view,
 		callbacks = callbacks,
 		stop = function()
+			unloading:Fire()
 			real:Destroy()
 		end,
 	}
