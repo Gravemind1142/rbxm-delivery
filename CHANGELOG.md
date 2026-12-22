@@ -5,6 +5,9 @@ together.
 
 ## Unreleased
 
+- The publish Action works on Windows runners whose Git Bash has no `unzip`, such as the
+  December 2026 `windows-latest` image.
+
 ## 0.2.0
 
 - **`rbxm-publish verify`** checks a build directory without publishing it (schema version,
