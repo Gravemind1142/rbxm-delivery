@@ -11,6 +11,7 @@ local StudioService = game:GetService("StudioService")
 local Format = require(script.Format)
 local GitHubSource = require(script.GitHubSource)
 local Poll = require(script.Poll)
+local Settings = require(script.Settings)
 local Sync = require(script.Sync)
 local Widget = require(script.Widget)
 
@@ -89,7 +90,10 @@ local function settingsValues(state: Marker.State?): Widget.SettingsValues
 		repo = if state and state.repo then state.repo else "",
 		channel = if state and state.channel then state.channel else "dev-latest",
 		allowedRef = if state and state.allowedRef then state.allowedRef else "refs/heads/main",
+		owners = if state then table.concat(state.owners, ", ") else "",
+		intervalSeconds = tostring(if state then state.intervalSeconds else Marker.DEFAULT_INTERVAL_SECONDS),
 		hasToken = getToken(state and state.repo) ~= nil,
+		userId = StudioService:GetUserId(),
 	}
 end
 
@@ -231,15 +235,10 @@ local function resync()
 	apply("resync")
 end
 
-local function saveSettings(values: { repo: string, channel: string, allowedRef: string, token: string? })
-	local repo = string.match(values.repo, "^%s*(.-)%s*$") :: string
-	local channel = string.match(values.channel, "^%s*(.-)%s*$") :: string
-	local allowedRef = string.match(values.allowedRef, "^%s*(.-)%s*$") :: string
-	if not string.match(repo, "^[%w%-%._]+/[%w%-%._]+$") then
-		reportProblem("Repository must look like owner/name.")
-		return
-	elseif channel == "" or string.sub(allowedRef, 1, 5) ~= "refs/" then
-		reportProblem("Channel is required, and the allowed ref must be a full ref like refs/heads/main.")
+local function saveSettings(typed: Settings.Typed)
+	local settings, problem = Settings.parse(typed)
+	if settings == nil then
+		reportProblem(problem :: string)
 		return
 	end
 
@@ -248,18 +247,19 @@ local function saveSettings(values: { repo: string, channel: string, allowedRef:
 		reportProblem("This place's settings belong to a newer rbxm-pull. Update rbxm-pull first.")
 		return
 	end
-	if values.token then
-		plugin:SetSetting(tokenKey(repo), values.token)
+	if typed.token then
+		plugin:SetSetting(tokenKey(settings.repo), typed.token)
 	end
 
 	local recording = ChangeHistoryService:TryBeginRecording("rbxm-pull: settings")
-	Marker.configure(Marker.findOrCreate(game), { repo = repo, channel = channel, allowedRef = allowedRef })
+	Marker.configure(Marker.findOrCreate(game), settings)
 	if recording then
 		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end
 	view.settingsSaved()
 	view.setLastResult("Settings saved.", false)
 	status = nil
+	lastPoll = nil -- they may make this user the active owner
 	check()
 end
 

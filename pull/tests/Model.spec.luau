@@ -127,6 +127,25 @@ describe("Marker", function()
 		expect(state.containers).toEqual({ "A/B", "C/D" })
 	end)
 
+	it("keeps the owners and interval unless given others", function()
+		local marker = Marker.findOrCreate(game)
+		local settings = { repo = "o/r", channel = "dev-latest", allowedRef = "refs/heads/main" }
+		Marker.configure(marker, settings)
+		expect(Marker.read(marker).owners).toEqual({})
+		expect(Marker.read(marker).intervalSeconds).toBe(Marker.DEFAULT_INTERVAL_SECONDS)
+
+		Marker.configure(marker, {
+			repo = "o/r",
+			channel = "dev-latest",
+			allowedRef = "refs/heads/main",
+			owners = { 10000000001, 22 },
+			intervalSeconds = 300,
+		})
+		Marker.configure(marker, settings)
+		expect(Marker.read(marker).owners).toEqual({ 10000000001, 22 })
+		expect(Marker.read(marker).intervalSeconds).toBe(300)
+	end)
+
 	it("is read-only to plugins with an older protocol", function()
 		local marker = Marker.findOrCreate(game)
 		marker:SetAttribute("Protocol", Marker.PROTOCOL + 1)

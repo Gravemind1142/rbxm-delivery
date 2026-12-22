@@ -100,6 +100,8 @@ function Helpers.fakeGitHub(path: string)
 		latency = 0,
 		-- Why checks fail, if they do.
 		failure = nil :: string?,
+		-- Called while each artifact downloads.
+		onDownload = nil :: (() -> ())?,
 		channels = {} :: { [string]: { rbxm: buffer, release: GitHubSource.Release } },
 	}
 	local published = 0
@@ -136,6 +138,9 @@ function Helpers.fakeGitHub(path: string)
 			end,
 			getArtifact = function(_, release)
 				hub.downloads += 1
+				if hub.onDownload then
+					hub.onDownload()
+				end
 				local found = hub.channels[options.channel]
 				if found == nil or found.release.artifactAssetId ~= release.artifactAssetId then
 					error("managed.rbxm not found", 0)

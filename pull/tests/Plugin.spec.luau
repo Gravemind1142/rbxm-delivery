@@ -160,6 +160,27 @@ describe("Settings fields in Team Create", function()
 		expect(shown()).toEqual({ "other/repo", "beta", "refs/heads/beta" })
 	end)
 
+	itStudio("include the sync owners and the interval", function()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		start()
+		local marker = Marker.findOrCreate(game)
+		marker:SetAttribute("Owners", "22,10000000001")
+		marker:SetAttribute("IntervalSeconds", 300)
+		task.wait()
+		expect({ box("1234567, 7654321").Text, box("180").Text }).toEqual({ "22, 10000000001", "300" })
+
+		box("1234567, 7654321").Text = "22, builderman"
+		plugin.view.submitSettings()
+		expect(shows("Sync owners must be user IDs")).toBe(true)
+		expect(marker:GetAttribute("Owners")).toBe("22,10000000001")
+
+		box("1234567, 7654321").Text = "22, 33"
+		box("180").Text = "600"
+		plugin.view.submitSettings()
+		expect(marker:GetAttribute("Owners")).toBe("22,33")
+		expect(marker:GetAttribute("IntervalSeconds")).toBe(600)
+	end)
+
 	itStudio("go back to the defaults when the marker is gone", function()
 		collaboratorSaves("o/r", "beta", "refs/heads/beta")
 		start()
@@ -244,6 +265,10 @@ describe("Sync now after another collaborator changed the place", function()
 		start()
 		collaboratorSaves("o/r", "beta", MAIN)
 		waitUntilShown("nothing → bbbbbbb")
+
+		plugin.callbacks.onCheck()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		waitUntilShown("nothing → aaaaaaa")
 	end)
 
 	itStudio("has nothing to do once they synced a newer build", function()
@@ -377,6 +402,18 @@ describe("Automatic syncing", function()
 		waitUntilApplied(A)
 	end)
 
+	itStudio("gives way quietly to someone who starts syncing during the download", function()
+		hub.onDownload = function()
+			Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
+		end
+		start()
+		waitForPolls(3)
+		expect(hub.downloads).toBe(1)
+		expect(managed()).toBeNil()
+		expect(shows("Dev is behind")).toBe(true)
+		expect(shows("Auto-sync")).toBe(false)
+	end)
+
 	itStudio("doesn't keep retrying a build that fails, but applies the next one", function()
 		hub.channels["dev-latest"].rbxm = buffer.create(1)
 		start()
@@ -386,6 +423,23 @@ describe("Automatic syncing", function()
 
 		hub.publish("dev-latest", B)
 		waitUntilApplied(B)
+	end)
+
+	itStudio("starts as soon as the user makes themselves an owner in the settings", function()
+		marker:SetAttribute("Owners", "")
+		marker:SetAttribute("IntervalSeconds", 1000)
+		start()
+		waitUntilShown("Dev is behind")
+		task.wait(0.7) -- until after the next time it could poll
+		expect(managed()).toBeNil()
+
+		for _, d in plugin.gui:GetDescendants() do
+			if d:IsA("TextBox") and d.PlaceholderText == "1234567, 7654321" then
+				d.Text = tostring(ME)
+			end
+		end
+		plugin.view.submitSettings()
+		waitUntilApplied(A)
 	end)
 
 	itStudio("follows a new interval without reopening the place", function()
