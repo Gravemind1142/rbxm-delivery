@@ -8,6 +8,11 @@ together.
 - rbxm-pull shows a failed **Sync now**, **Re-sync** or settings change in red in the widget
   and logs it to Output as a warning. Successful syncs are logged with their commit
   ([#11](https://github.com/Gravemind1142/rbxm-delivery/issues/11)).
+- rbxm-pull's settings fields show what another collaborator saved, without overwriting a
+  field you are editing. Before, they could stay empty or out of date, and **Save** then
+  overwrote the other person's settings. When someone else sets the place up, your widget
+  checks the channel by itself
+  ([#10](https://github.com/Gravemind1142/rbxm-delivery/issues/10)).
 
 ## 0.2.0
 

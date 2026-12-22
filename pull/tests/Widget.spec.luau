@@ -28,6 +28,7 @@ describe("Widget", function()
 			onCheck = function() end,
 			onSync = function() end,
 			onResync = function() end,
+			onOpenSettings = function() end,
 			onSaveSettings = function(values)
 				saved = values
 			end,
@@ -38,10 +39,8 @@ describe("Widget", function()
 		view.setResync(true, "Confirm re-sync")
 		view.setCommitUrl("https://github.com/o/r/commit/b")
 		view.setLastResult("Synced bbbbbbb: replaced 1.", false)
-		view.showSettings(
-			true,
-			{ repo = "o/r", channel = "dev-latest", allowedRef = "refs/heads/main", hasToken = false }
-		)
+		view.fillSettings({ repo = "o/r", channel = "dev-latest", allowedRef = "refs/heads/main", hasToken = false })
+		view.showSettings()
 		view.setSettingsEditable(true)
 
 		expect(find(host, "TextLabel", "Dev is behind.")).never.toBeNil()
@@ -69,6 +68,7 @@ describe("Widget", function()
 			onCheck = function() end,
 			onSync = function() end,
 			onResync = function() end,
+			onOpenSettings = function() end,
 			onSaveSettings = function() end,
 		})
 		local theme = (settings() :: any).Studio.Theme

@@ -156,6 +156,10 @@ hosts could be added.
 | Repo, channel, allowed ref | Marker attributes `Repo`, `Channel`, `AllowedRef` | Shared: every collaborator syncs from the same source |
 | GitHub token | `plugin:SetSetting`, per user and repo | Secret: never stored in the place |
 
+The shared settings fields show the marker's values. They update when another collaborator
+saves, whether or not the settings panel is open. A field you are editing keeps your text
+until you save: one that has focus, or whose text you changed.
+
 Saving settings in a place without a marker creates it. Each apply writes `Commit`,
 `SchemaVersion`, `AppliedAt`, `AppliedBy`, `Protocol` (§6.5) and `Containers` (the
 applied paths, comma-separated). The marker also holds `Owners` and `IntervalSeconds`,
@@ -163,7 +167,9 @@ reserved for automatic syncing; nothing reads them yet.
 
 ### 6.3 Sync
 
-**Check** (and opening the widget) fetches the manifest and compares it with the marker:
+**Check** fetches the manifest and compares it with the marker. It also runs when you open
+the widget, and when another collaborator sets up a place that wasn't set up. The result is
+one of:
 
 - **Not set up**: no marker, or no repo/channel.
 - **Refused**: an unknown `schemaVersion`, a `ref` that isn't `AllowedRef`, or a marker
