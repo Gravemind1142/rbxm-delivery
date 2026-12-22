@@ -5,8 +5,9 @@
 local io = require("@std/io")
 local process = require("@std/process")
 
+local cli = require("@batteries/cli")
+
 local actions = require("./actions")
-local args = require("./args")
 local build = require("./build")
 local github = require("./github")
 local release = require("./release")
@@ -24,52 +25,105 @@ release needs GITHUB_TOKEN; --repo defaults to GITHUB_REPOSITORY.
 verify checks a build without publishing it, and exits 1 with the reason if it's bad.
 ]]
 
+-- Each command's flags, which all take a value.
+local COMMANDS: { [string]: { string } } = {
+	build = { "config", "out", "commit", "ref" },
+	release = { "dir", "repo", "channel", "allowed-ref" },
+	verify = { "dir", "allowed-ref", "format" },
+}
+
 local argv = { ... }
 table.remove(argv, 1) -- script name
 
-if argv[1] == "--version" or argv[1] == "-V" then
+local parser = cli.parser()
+parser:add("version", "flag", { aliases = { "V" } })
+parser:add("help", "flag", { aliases = { "h" } })
+parser:subcommand("help")
+for name, flags in COMMANDS do
+	local subparser = parser:subcommand(name)
+	for _, flagName in flags do
+		subparser:add(flagName, "option")
+	end
+end
+
+local parsed, parseError = pcall(parser.parse, parser, argv)
+local command, options = parser:selected()
+
+if parser:has("version") then
 	print(`rbxm-publish {version}`)
 	process.exit(0)
 	return
-elseif argv[1] == "--help" or argv[1] == "-h" or argv[1] == "help" then
+elseif parser:has("help") or command == "help" then
 	print(`rbxm-publish {version}\n\n{USAGE}`)
 	process.exit(0)
 	return
 end
 
-local parsed, err = args.parse(argv)
-if parsed == nil then
-	io.ewrite(`error: {err}\n\n{USAGE}`)
+-- Every value given for a flag, in order. cli keeps only the last, which would drop all but one
+-- --allowed-ref.
+local function flagValues(name: string): { string }
+	local values = {}
+	for i, word in argv do
+		if word == `--{name}` then
+			table.insert(values, argv[i + 1])
+		end
+	end
+	return values
+end
+
+local function usageError(problem: string)
+	io.ewrite(`error: {problem}\n\n{USAGE}`)
 	process.exit(2)
+end
+
+if not parsed then
+	-- cli raises its errors with assert, which prefixes the file and line.
+	usageError((string.gsub(tostring(parseError), "^.-:%d+: ", "")))
+	return
+elseif command == nil or options == nil then
+	usageError("missing command (expected one of: build, release, verify)")
 	return
 end
 
-local function flag(name: string, default: string?): string?
-	local values = parsed.flags[name]
-	return if values then values[1] else default
+-- cli takes any word as a flag's value, even another flag, and passes along words it doesn't
+-- expect.
+for _, name in COMMANDS[command] do
+	local values = flagValues(name)
+	for _, value in values do
+		if string.sub(value, 1, 2) == "--" then
+			usageError(`flag '--{name}' needs a value`)
+		end
+	end
+	if #values > 1 and name ~= "allowed-ref" then
+		usageError(`flag '--{name}' given more than once`)
+	end
+end
+local extra = options:forwarded() or {}
+if #extra > 0 then
+	usageError(`unexpected argument '{extra[1]}'`)
 end
 
 local ok, failure = pcall(function()
-	if parsed.command == "build" then
+	if command == "build" then
 		local m = build.run({
-			configPath = flag("config", "rbxm-publish.json") :: string,
-			outDir = flag("out", "build") :: string,
-			commit = flag("commit"),
-			ref = flag("ref"),
+			configPath = options:get("config") or "rbxm-publish.json",
+			outDir = options:get("out") or "build",
+			commit = options:get("commit"),
+			ref = options:get("ref"),
 		})
 		print(
 			`built {m.commit} ({m.ref}): {#m.containers} containers, {m.artifact.size} bytes, sha256 {m.artifact.sha256}`
 		)
 		actions.output("commit", m.commit)
 		actions.output("sha256", m.artifact.sha256)
-	elseif parsed.command == "verify" then
-		local format = flag("format", "text")
+	elseif command == "verify" then
+		local format = options:get("format") or "text"
 		if format ~= "text" and format ~= "json" then
 			error(`--format must be 'text' or 'json', not '{format}'`, 0)
 		end
 		local m = verify.run({
-			dir = flag("dir", "build") :: string,
-			allowedRefs = parsed.flags["allowed-ref"],
+			dir = options:get("dir") or "build",
+			allowedRefs = flagValues("allowed-ref"),
 		}).manifest
 		if format == "json" then
 			print(verify.summaryJson(m))
@@ -82,11 +136,11 @@ local ok, failure = pcall(function()
 		actions.output("ref", m.ref)
 		actions.output("sha256", m.artifact.sha256)
 	else
-		local repo = flag("repo", process.env.GITHUB_REPOSITORY)
+		local repo = options:get("repo") or process.env.GITHUB_REPOSITORY
 		if repo == nil then
 			error("--repo is required (or set GITHUB_REPOSITORY)", 0)
 		end
-		local channel = flag("channel")
+		local channel = options:get("channel")
 		if channel == nil then
 			error("--channel is required, e.g. --channel dev-latest", 0)
 		end
@@ -96,9 +150,9 @@ local ok, failure = pcall(function()
 		end
 
 		local result = release.run({
-			dir = flag("dir", "build") :: string,
+			dir = options:get("dir") or "build",
 			channel = channel,
-			allowedRefs = parsed.flags["allowed-ref"] or {},
+			allowedRefs = flagValues("allowed-ref"),
 			client = github.new(repo, token, nil, process.env.GITHUB_API_URL),
 			log = print,
 		})

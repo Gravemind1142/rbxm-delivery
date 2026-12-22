@@ -14,13 +14,19 @@ studio-run). Install [Foreman](https://github.com/Roblox/foreman), then:
 
 ```sh
 foreman install
+lute pkg install --vendor --locked
 cd pull && wally install
 ```
+
+`lute pkg install` puts Lute's batteries, which rbxm-publish and the tasks below use, in
+`.lpm/`. When you bump Lute in `foreman.toml`, set `rev` in [`pkg.luau`](pkg.luau) and the
+`@batteries` path in [`.luaurc`](.luaurc) to the same version, then run
+`lute pkg install --vendor` to update `pkg.lock.luau`.
 
 ## Tasks
 
 Common tasks are Lute scripts in [`.lute/`](.lute), runnable from anywhere in the repo
-(`lute run --list` shows them):
+(`lute run --list` shows them, and each takes `--help`):
 
 | Command | What it does |
 |---|---|
@@ -28,12 +34,12 @@ Common tasks are Lute scripts in [`.lute/`](.lute), runnable from anywhere in th
 | `lute fmt [--check]` | Format all Luau with StyLua |
 | `lute lint-plugin` | Lint rbxm-pull with Selene |
 | `lute typecheck` | Type check rbxm-publish and the task scripts |
-| `lute tests [-c <case>]` | Run rbxm-publish's tests (needs `rojo`) |
+| `lute tests [--case <name>]` | Run rbxm-publish's tests (needs `rojo`) |
 | `lute build-cli [--out <path>]` | Compile rbxm-publish to `build/rbxm-publish` |
 | `lute build-plugin` | Build rbxm-pull to `build/RbxmPull.rbxm` |
 | `lute install-plugin` | Build rbxm-pull and copy it into Studio's local plugins folder |
 | `lute uninstall-plugin` | Remove rbxm-pull from Studio's local plugins folder |
-| `lute pull-tests [--cloud] [-t <pattern>]` | Run rbxm-pull's Jest tests in Studio (Windows/macOS) or the cloud |
+| `lute pull-tests [--cloud] [--pattern <pattern>]` | Run rbxm-pull's Jest tests in Studio (Windows/macOS) or the cloud |
 | `lute apply-e2e [--cloud]` | Apply the fixture build with the released Apply module as a real task, in Studio or the cloud |
 
 - To run the publisher without compiling: `lute publish/src/main.luau build --config rbxm-publish.json`.
@@ -52,7 +58,7 @@ rbxm-pull's engine tests in the cloud (see below).
 
 rbxm-pull's tests use [jest-roblox](https://github.com/Roblox/jest-roblox) (installed with
 Wally into `pull/DevPackages`) and run through
-[studio-run](https://github.com/Gravemind1142/studio-run): `lute pull-tests [-t <pattern>]`.
+[studio-run](https://github.com/Gravemind1142/studio-run): `lute pull-tests [--pattern <pattern>]`.
 Locally that's a hidden Studio, so it needs Windows or macOS with Roblox Studio installed and
 logged in once; `lute ci` runs them there and skips them on Linux. The test tree goes to the
 run as a model (`build/rbxm-pull-tests.rbxm`), not a place file, along with a real

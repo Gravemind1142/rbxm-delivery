@@ -26,6 +26,12 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           allow-external-github-orgs: true
 
+      # Lute's batteries, which rbxm-publish and the .lute/ tasks use (pkg.luau). The token avoids
+      # GitHub's rate limit for anonymous downloads.
+      - run: lute pkg install --vendor --locked
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - run: lute ci
 
   # rbxm-publish's tests and compiled binary on the other platforms releases ship for (the ci
@@ -53,6 +59,11 @@ jobs:
         env:
           RBXM_PUBLISH_BIN: ${{ runner.temp }}/tools
         run: bash publish/action/install-tools.sh
+
+      # Lute's batteries, for rbxm-publish and the .lute/ tasks.
+      - run: lute pkg install --vendor --locked
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - run: lute tests
 
@@ -111,6 +122,11 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           allow-external-github-orgs: true
+
+      - if: steps.secrets.outputs.present
+        run: lute pkg install --vendor --locked
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - if: steps.secrets.outputs.present
         run: lute pull-tests --cloud

@@ -74,7 +74,8 @@ jobs:
 Outputs: `published` (`false` when skipped as older than the channel), `commit`, `sha256`,
 `release-url`.
 
-The action runs rbxm-publish from its own source with the Lute version pinned in this repo.
+The action runs rbxm-publish from its own source with the Lute version pinned in this repo,
+and installs both Lute and the Lute packages it needs.
 It uses the `rojo` already on `PATH` if there is one (so the build matches your toolchain,
 e.g. after `Roblox/setup-foreman`); otherwise it installs the Rojo pinned here.
 

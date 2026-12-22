@@ -41,6 +41,16 @@ runs:
         RBXM_PUBLISH_BIN: ${{ runner.temp }}/rbxm-publish/bin
       run: bash "$GITHUB_ACTION_PATH/action/install-tools.sh"
 
+    # Lute's batteries, which rbxm-publish uses. The token avoids GitHub's rate limit for anonymous
+    # downloads; it only reads the public luau-lang/lute.
+    - name: Install Lute packages
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        cd "$GITHUB_ACTION_PATH/.."
+        lute pkg install --vendor --locked
+
     - name: Build
       id: build
       shell: bash

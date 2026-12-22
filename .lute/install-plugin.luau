@@ -6,6 +6,8 @@ local pathlib = require("@std/path")
 local plugins = require("./_lib/plugins")
 local task = require("./_lib/task")
 
+task.parse("Build rbxm-pull and copy it into Studio's local plugins folder.", nil, ...)
+
 task.must({ task.lute, "build-plugin" })
 
 local dir = plugins.dir()

@@ -127,8 +127,9 @@ Action inputs, not config: they describe the publishing workflow, not the build.
 ### 5.3 GitHub Action
 
 `Gravemind1142/rbxm-delivery/publish@<tag>` (the repo's `publish/` folder) runs both
-commands from source with the pinned Lute. A game's publishing workflow calls it after its
-checks pass; only that workflow has `contents: write`.
+commands from source with the pinned Lute, after installing Lute's batteries (which
+rbxm-publish parses its arguments with) next to that source. A game's publishing workflow
+calls it after its checks pass; only that workflow has `contents: write`.
 
 ## 6. Consumer: rbxm-pull plugin
 

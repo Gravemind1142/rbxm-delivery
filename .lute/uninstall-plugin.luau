@@ -3,6 +3,9 @@
 -- to unload it. Places keep their settings (ServerStorage.RbxmPull) and synced code.
 local fs = require("@std/fs")
 local plugins = require("./_lib/plugins")
+local task = require("./_lib/task")
+
+task.parse("Remove rbxm-pull from Studio's local plugins folder.", nil, ...)
 
 local target = plugins.path()
 if fs.exists(target) then

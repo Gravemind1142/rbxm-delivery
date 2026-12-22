@@ -10,15 +10,12 @@
 local process = require("@std/process")
 local task = require("./_lib/task")
 
-local cloud = process.env.STUDIO_RUN_HOST == "cloud"
-for _, arg in task.args(...) do
-	if arg == "--cloud" then
-		cloud = true
-	else
-		print("usage: lute apply-e2e [--cloud]")
-		process.exit(2)
-	end
-end
+local args = task.parse("Apply the fixture build as a real task, in Studio or the cloud.", function(parser)
+	parser:add("cloud", "flag", {
+		help = "Run as an Open Cloud task (needs ROBLOX_API_KEY, ROBLOX_UNIVERSE_ID and ROBLOX_PLACE_ID)",
+	})
+end, ...)
+local cloud = args:has("cloud") or process.env.STUDIO_RUN_HOST == "cloud"
 
 task.must({ task.lute, "build-plugin" })
 task.must({
@@ -59,7 +56,7 @@ local command = {
 if cloud then
 	for _, name in { "ROBLOX_API_KEY", "ROBLOX_UNIVERSE_ID", "ROBLOX_PLACE_ID" } do
 		if (process.env[name] or "") == "" then
-			print(`apply-e2e --cloud: set {name}`)
+			task.printError(`apply-e2e --cloud: set {name}`)
 			process.exit(2)
 		end
 	end
