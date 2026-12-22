@@ -37,7 +37,7 @@ describe("Widget", function()
 		view.setSyncEnabled(false, "Syncing…")
 		view.setResync(true, "Confirm re-sync")
 		view.setCommitUrl("https://github.com/o/r/commit/b")
-		view.setLastResult("Synced bbbbbbb: replaced 1.")
+		view.setLastResult("Synced bbbbbbb: replaced 1.", false)
 		view.showSettings(
 			true,
 			{ repo = "o/r", channel = "dev-latest", allowedRef = "refs/heads/main", hasToken = false }
@@ -60,6 +60,26 @@ describe("Widget", function()
 		repoBox.Text = "other/repo"
 		view.submitSettings()
 		expect(saved).toEqual({ repo = "other/repo", channel = "dev-latest", allowedRef = "refs/heads/main" })
+		host:Destroy()
+	end)
+
+	itStudio("shows a failed last result in the error colour, and a successful one dimmed", function()
+		local host = Instance.new("Frame")
+		local view = Widget.mount(host :: any, {
+			onCheck = function() end,
+			onSync = function() end,
+			onResync = function() end,
+			onSaveSettings = function() end,
+		})
+		local theme = (settings() :: any).Studio.Theme
+		local errorText = theme:GetColor(Enum.StudioStyleGuideColor.ErrorText)
+		local dimmedText = theme:GetColor(Enum.StudioStyleGuideColor.DimmedText)
+		expect(errorText).never.toEqual(dimmedText)
+
+		view.setLastResult("Re-sync failed: injected failure", true)
+		expect(find(host, "TextLabel", "Re-sync failed: injected failure").TextColor3).toEqual(errorText)
+		view.setLastResult("Synced bbbbbbb: replaced 1.", false)
+		expect(find(host, "TextLabel", "Synced bbbbbbb").TextColor3).toEqual(dimmedText)
 		host:Destroy()
 	end)
 end)

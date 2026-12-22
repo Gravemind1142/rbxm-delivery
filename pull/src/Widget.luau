@@ -17,7 +17,7 @@ export type View = {
 	-- Shows the Re-sync button (only when up to date), with an optional label.
 	setResync: (shown: boolean, label: string?) -> (),
 	setCommitUrl: (url: string?) -> (),
-	setLastResult: (text: string) -> (),
+	setLastResult: (text: string, isProblem: boolean) -> (),
 	showSettings: (
 		shown: boolean,
 		values: { repo: string, channel: string, allowedRef: string, hasToken: boolean }?
@@ -141,7 +141,6 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 	commitUrl.Parent = root
 
 	local lastResult = label(root, 5, "")
-	lastResult.TextColor3 = color(Enum.StudioStyleGuideColor.DimmedText)
 
 	-- Settings: Repo/Channel/AllowedRef are shared on the marker; the token is per user.
 	settingsFrame = Instance.new("Frame")
@@ -194,8 +193,10 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 			commitUrl.Text = url or ""
 			commitUrl.Visible = url ~= nil
 		end,
-		setLastResult = function(text)
+		setLastResult = function(text, isProblem)
 			lastResult.Text = text
+			lastResult.TextColor3 =
+				color(if isProblem then Enum.StudioStyleGuideColor.ErrorText else Enum.StudioStyleGuideColor.DimmedText)
 		end,
 		showSettings = function(shown, values)
 			settingsFrame.Visible = shown
