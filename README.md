@@ -37,6 +37,8 @@ flow one way, from git into Studio. Design: [docs/spec.md](docs/spec.md).
    Studio's plugins folder (**Plugins → Plugins Folder**), then restart Studio.
 4. **In your place**, open rbxm-pull from the toolbar, set the repository, channel and
    allowed ref under **Settings**, and press **Sync now**.
+5. **To sync automatically**, add the user IDs of one or more sync owners under **Settings**,
+   which shows your own ID. See [rbxm-pull](#rbxm-pull-studio-plugin).
 
 ## GitHub Action
 
@@ -148,9 +150,16 @@ A toolbar button opens a widget showing
 "Dev @ abc1234 · main @ def5678 · synced 2 min ago", with **Sync now**, **Re-sync**,
 **Check** and **Settings**.
 
-- **Settings:** the repository, channel and allowed ref are shared, stored as attributes
-  on `ServerStorage.RbxmPull` (the marker). Your GitHub token is yours only, kept in plugin
-  settings and never in the place. A public repo works without a token (60 requests/hour).
+- **Settings:** the repository, channel, allowed ref, sync owners and check interval are
+  shared, stored as attributes on `ServerStorage.RbxmPull` (the marker). Your GitHub token
+  is yours only, kept in plugin settings and never in the place. A public repo works without a
+  token (60 requests/hour).
+- **Automatic syncing:** the plugin checks the channel when the place opens and then every 180
+  seconds, or the interval you set (at least 60 seconds, or 180 for anyone without a token).
+  The first sync owner who is in the Team Create session gets new builds applied without a
+  click. If they leave, the next owner takes over. Everyone else sees that Dev is behind and
+  can press **Sync now**. With no owners set, nothing syncs by itself. Undoing an automatic
+  sync doesn't last, so clear the owners first if you want to keep an older build.
 - **Sync now:** downloads `managed.rbxm`, checks its SHA-256 against `build.json`, then
   replaces every container in one undoable step. If anything fails mid-apply, the step is
   cancelled and Studio restores what was there. It refuses builds from another ref,
@@ -168,9 +177,7 @@ A toolbar button opens a widget showing
   `release-assets.githubusercontent.com`. The plugin also needs Script Injection.
 
 Install it from a [release](https://github.com/Gravemind1142/rbxm-delivery/releases/latest)
-(`RbxmPull.rbxm`, see [Quickstart](#quickstart)). Syncing is on demand for now; automatic
-syncing by a designated owner is planned
-([#1](https://github.com/Gravemind1142/rbxm-delivery/issues/1)).
+(`RbxmPull.rbxm`, see [Quickstart](#quickstart)).
 
 ## Applying a build in CI
 

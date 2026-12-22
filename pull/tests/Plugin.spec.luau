@@ -9,19 +9,28 @@ local beforeEach, afterEach = JestGlobals.beforeEach, JestGlobals.afterEach
 
 local Lease = require(ReplicatedStorage.RbxmPull.Lease)
 local Marker = require(ReplicatedStorage.RbxmPull.Apply.Marker)
+local Poll = require(ReplicatedStorage.RbxmPull.Poll)
 local Helpers = require(ReplicatedStorage.Tests.Helpers)
 
 -- Cloud tasks have no plugins, dock widgets or Studio theme, so this runs only in Studio.
 -- selene: allow(global_usage)
 local itStudio = if _G.RBXM_PULL_HOST == "cloud" then JestGlobals.it.skip else JestGlobals.it
 
+local PATH = "ServerScriptService/PluginTestSystems"
+local MAIN = "refs/heads/main"
+local A, B, C = string.rep("a", 40), string.rep("b", 40), string.rep("c", 40)
+-- Another collaborator's user ID. No account has it, so nothing can depend on looking up a name.
+local OTHER = 9007199254740991
+
+local hub, plugin
+
 local function collaboratorSaves(repo: string, channel: string, allowedRef: string)
 	Marker.configure(Marker.findOrCreate(game), { repo = repo, channel = channel, allowedRef = allowedRef })
 	task.wait()
 end
 
-local function shows(gui: Instance, text: string): boolean
-	for _, d in gui:GetDescendants() do
+local function shows(text: string): boolean
+	for _, d in plugin.gui:GetDescendants() do
 		if d:IsA("TextLabel") and string.find(d.Text, text, 1, true) then
 			return true
 		end
@@ -29,9 +38,46 @@ local function shows(gui: Instance, text: string): boolean
 	return false
 end
 
-describe("Settings fields in Team Create", function()
-	local plugin
+local function waitUntilShown(text: string)
+	local deadline = os.clock() + 4
+	while not shows(text) do
+		if os.clock() > deadline then
+			error(`the widget never showed '{text}'`)
+		end
+		task.wait()
+	end
+end
 
+local function managed(): Instance?
+	return ServerScriptService:FindFirstChild("PluginTestSystems")
+end
+
+local function appliedCommit(): string?
+	return Marker.read(Marker.findOrCreate(game)).commit
+end
+
+-- Starts the plugin with its widget open.
+local function start()
+	plugin = Helpers.startPlugin(hub.source)
+	plugin.gui.Enabled = true
+	task.wait()
+end
+
+beforeEach(function()
+	Helpers.cleanup({ PATH })
+	Lease.REPLICATION_SECONDS = 0
+	hub = Helpers.fakeGitHub(PATH)
+end)
+
+afterEach(function()
+	if plugin then
+		plugin.stop()
+		plugin = nil
+	end
+	Helpers.cleanup({ PATH })
+end)
+
+describe("Settings fields in Team Create", function()
 	local function box(placeholder: string): TextBox
 		for _, d in plugin.gui:GetDescendants() do
 			if d:IsA("TextBox") and d.PlaceholderText == placeholder then
@@ -49,27 +95,9 @@ describe("Settings fields in Team Create", function()
 		return { box("owner/name").Text, box("dev-latest").Text, box("refs/heads/main").Text }
 	end
 
-	local function start()
-		local _, manifest = Helpers.build({ { path = "ServerScriptService/PluginTestSystems" } })
-		plugin = Helpers.startPlugin({
-			getManifest = function()
-				return { unchanged = false, release = { manifest = manifest, artifactAssetId = 1 } }
-			end,
-			getArtifact = function()
-				error("nothing here syncs")
-			end,
-		})
-		plugin.gui.Enabled = true
-		task.wait()
-	end
-
 	beforeEach(function()
-		Helpers.cleanup()
-	end)
-
-	afterEach(function()
-		plugin.stop()
-		Helpers.cleanup()
+		hub.publish("dev-latest", A)
+		hub.publish("beta", B)
 	end)
 
 	itStudio("show what another collaborator saved while the panel was closed", function()
@@ -132,6 +160,27 @@ describe("Settings fields in Team Create", function()
 		expect(shown()).toEqual({ "other/repo", "beta", "refs/heads/beta" })
 	end)
 
+	itStudio("include the sync owners and the interval", function()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		start()
+		local marker = Marker.findOrCreate(game)
+		marker:SetAttribute("Owners", "22,10000000001")
+		marker:SetAttribute("IntervalSeconds", 300)
+		task.wait()
+		expect({ box("1234567, 7654321").Text, box("180").Text }).toEqual({ "22, 10000000001", "300" })
+
+		box("1234567, 7654321").Text = "22, builderman"
+		plugin.view.submitSettings()
+		expect(shows("Sync owners must be user IDs")).toBe(true)
+		expect(marker:GetAttribute("Owners")).toBe("22,10000000001")
+
+		box("1234567, 7654321").Text = "22, 33"
+		box("180").Text = "600"
+		plugin.view.submitSettings()
+		expect(marker:GetAttribute("Owners")).toBe("22,33")
+		expect(marker:GetAttribute("IntervalSeconds")).toBe(600)
+	end)
+
 	itStudio("go back to the defaults when the marker is gone", function()
 		collaboratorSaves("o/r", "beta", "refs/heads/beta")
 		start()
@@ -143,11 +192,11 @@ describe("Settings fields in Team Create", function()
 
 	itStudio("fill in, and the channel is checked, when another collaborator sets the place up", function()
 		start()
-		expect(shows(plugin.gui, "isn't set up")).toBe(true)
+		expect(shows("isn't set up")).toBe(true)
 		expect(shown()).toEqual({ "", "dev-latest", "refs/heads/main" })
 
 		collaboratorSaves("o/r", "beta", "refs/heads/main")
-		expect(shows(plugin.gui, "Dev is behind")).toBe(true)
+		expect(shows("Dev is behind")).toBe(true)
 		expect(shown()).toEqual({ "o/r", "beta", "refs/heads/main" })
 	end)
 
@@ -155,71 +204,293 @@ describe("Settings fields in Team Create", function()
 		start()
 		Marker.findOrCreate(game)
 		task.wait()
-		expect(shows(plugin.gui, "isn't set up")).toBe(true)
+		expect(shows("isn't set up")).toBe(true)
 
 		collaboratorSaves("o/r", "beta", "refs/heads/main")
-		expect(shows(plugin.gui, "Dev is behind")).toBe(true)
+		expect(shows("Dev is behind")).toBe(true)
 		expect(shown()).toEqual({ "o/r", "beta", "refs/heads/main" })
 	end)
 end)
 
 describe("Syncing while someone else is syncing", function()
-	local PATH = "ServerScriptService/PluginTestSystems"
-	-- No account has this ID, so the message can't depend on looking up a name.
-	local OTHER = 9007199254740991
-	local plugin
-
-	local function waitUntilShown(text: string)
-		local deadline = os.clock() + 4
-		while not shows(plugin.gui, text) do
-			if os.clock() > deadline then
-				error(`the widget never showed '{text}'`)
-			end
-			task.wait()
-		end
-	end
-
-	beforeEach(function()
-		Helpers.cleanup({ PATH })
-		Lease.REPLICATION_SECONDS = 0
-	end)
-
-	afterEach(function()
-		plugin.stop()
-		Helpers.cleanup({ PATH })
-	end)
-
 	itStudio("says who is syncing, and works once they finish", function()
-		collaboratorSaves("o/r", "dev-latest", "refs/heads/main")
+		collaboratorSaves("o/r", "dev-latest", MAIN)
 		local marker = Marker.findOrCreate(game)
-		local rbxm, manifest = Helpers.build({ { path = PATH } })
-		plugin = Helpers.startPlugin({
-			getManifest = function()
-				return { unchanged = false, release = { manifest = manifest, artifactAssetId = 1 } }
-			end,
-			getArtifact = function()
-				return rbxm
-			end,
-		})
-		plugin.gui.Enabled = true
+		hub.publish("dev-latest", A)
+		start()
 		waitUntilShown("Dev is behind")
 
 		Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
 		plugin.callbacks.onSync()
 		waitUntilShown(`Sync didn't run: user {OTHER} is syncing this place.`)
-		expect(ServerScriptService:FindFirstChild("PluginTestSystems")).toBeNil()
+		expect(managed()).toBeNil()
 
 		Marker.writeLease(marker, nil)
 		waitUntilShown("Dev is behind")
 		plugin.callbacks.onSync()
 		waitUntilShown("Up to date.")
-		local synced = ServerScriptService:FindFirstChild("PluginTestSystems")
+		local synced = managed()
 		expect(synced).never.toBeNil()
 
 		Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
 		plugin.callbacks.onResync()
 		plugin.callbacks.onResync() -- the second click confirms
 		waitUntilShown(`Re-sync didn't run: user {OTHER} is syncing this place.`)
-		expect(ServerScriptService:FindFirstChild("PluginTestSystems")).toBe(synced)
+		expect(managed()).toBe(synced)
 	end)
+end)
+
+describe("Sync now after another collaborator changed the place", function()
+	beforeEach(function()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+	end)
+
+	itStudio("applies the channel they switched to, not the one checked before", function()
+		hub.publish("dev-latest", A)
+		hub.publish("beta", B)
+		start()
+		waitUntilShown("nothing → aaaaaaa")
+
+		collaboratorSaves("o/r", "beta", MAIN)
+		waitUntilShown("nothing → bbbbbbb")
+		plugin.callbacks.onSync()
+		waitUntilShown("Up to date.")
+		expect(appliedCommit()).toBe(B)
+	end)
+
+	itStudio("notices a switch that arrives while the old channel is being checked", function()
+		hub.publish("dev-latest", A)
+		hub.publish("beta", B)
+		hub.latency = 0.2
+		start()
+		collaboratorSaves("o/r", "beta", MAIN)
+		waitUntilShown("nothing → bbbbbbb")
+
+		plugin.callbacks.onCheck()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		waitUntilShown("nothing → aaaaaaa")
+	end)
+
+	itStudio("has nothing to do once they synced a newer build", function()
+		hub.publish("dev-latest", B)
+		start()
+		waitUntilShown("nothing → bbbbbbb")
+
+		hub.publish("dev-latest", C)
+		Marker.findOrCreate(game):SetAttribute("Commit", C)
+		waitUntilShown("Up to date.")
+		plugin.callbacks.onSync()
+		task.wait(0.1)
+		expect(appliedCommit()).toBe(C)
+		expect(managed()).toBeNil()
+	end)
+end)
+
+describe("Automatic syncing", function()
+	local ME, marker
+
+	local function waitUntil(what: string, condition: () -> boolean)
+		local deadline = os.clock() + 6
+		while not condition() do
+			if os.clock() > deadline then
+				error(`never happened: {what}`)
+			end
+			task.wait()
+		end
+	end
+
+	-- Waits until the plugin has had `count` more chances to act.
+	local function waitForPolls(count: number)
+		local target = hub.checks + count
+		waitUntil(`{count} more polls`, function()
+			return hub.checks >= target
+		end)
+		task.wait()
+	end
+
+	local function waitUntilApplied(commit: string)
+		waitUntil(`{commit} is applied`, function()
+			return Marker.read(marker).commit == commit
+		end)
+		task.wait()
+	end
+
+	beforeEach(function()
+		-- Not while the file loads, because cloud tasks have no StudioService.
+		ME = game:GetService("StudioService"):GetUserId()
+		Poll.MIN_INTERVAL_SECONDS = 0
+		Poll.MIN_INTERVAL_SECONDS_WITHOUT_TOKEN = 0
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		marker = Marker.findOrCreate(game)
+		marker:SetAttribute("IntervalSeconds", 0.1)
+		marker:SetAttribute("Owners", tostring(ME))
+		hub.publish("dev-latest", A)
+	end)
+
+	itStudio("applies each new build for the active owner, with the widget closed", function()
+		plugin = Helpers.startPlugin(hub.source)
+		expect(plugin.gui.Enabled).toBe(false)
+		waitUntilApplied(A)
+		expect(managed()).never.toBeNil()
+		expect(Marker.read(marker).appliedBy).toBe(ME)
+
+		hub.publish("dev-latest", B)
+		waitUntilApplied(B)
+	end)
+
+	itStudio("only shows that Dev is behind to someone who isn't an owner", function()
+		marker:SetAttribute("Owners", tostring(OTHER))
+		start()
+		waitUntilShown("Dev is behind")
+		waitForPolls(2)
+		expect(managed()).toBeNil()
+
+		plugin.callbacks.onSync()
+		waitUntilApplied(A)
+	end)
+
+	itStudio("leaves it to the first owner until they leave", function()
+		-- The only other player Studio lets a test add has user ID 0.
+		local first = (game:GetService("Players") :: any):CreateLocalPlayer(0)
+		marker:SetAttribute("Owners", `0,{ME}`)
+		start()
+		waitUntilShown("Dev is behind")
+		waitForPolls(2)
+		expect(managed()).toBeNil()
+
+		first.Parent = nil
+		waitUntilApplied(A)
+	end)
+
+	itStudio("applies nothing during a playtest, and catches up after it", function()
+		local RunService = game:GetService("RunService")
+		RunService:Run()
+		plugin = Helpers.startPlugin(hub.source)
+		task.wait(0.7) -- long enough for two polls
+		local checksWhileRunning, appliedWhileRunning = hub.checks, managed()
+		RunService:Pause()
+		expect(checksWhileRunning).toBe(0)
+		expect(appliedWhileRunning).toBeNil()
+		waitUntilApplied(A)
+	end)
+
+	itStudio("does no work while the release is unchanged", function()
+		plugin = Helpers.startPlugin(hub.source)
+		waitUntilApplied(A)
+		waitForPolls(1)
+		local container, fetches, downloads = managed(), hub.fetches, hub.downloads
+		local writes = 0
+		marker.AttributeChanged:Connect(function()
+			writes += 1
+		end)
+		waitForPolls(3)
+		expect(hub.fetches).toBe(fetches)
+		expect(hub.downloads).toBe(downloads)
+		expect(managed()).toBe(container)
+		expect(writes).toBe(0)
+	end)
+
+	itStudio("waits quietly while someone else is syncing", function()
+		Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
+		start()
+		waitUntilShown("Dev is behind")
+		waitForPolls(2)
+		expect(managed()).toBeNil()
+		expect(hub.downloads).toBe(0)
+		expect(shows("is syncing this place")).toBe(false)
+
+		Marker.writeLease(marker, nil)
+		waitUntilApplied(A)
+	end)
+
+	itStudio("gives way quietly to someone who starts syncing during the download", function()
+		hub.onDownload = function()
+			Marker.writeLease(marker, { holder = OTHER, expiry = os.time() + 60 })
+		end
+		start()
+		waitForPolls(3)
+		expect(hub.downloads).toBe(1)
+		expect(managed()).toBeNil()
+		expect(shows("Dev is behind")).toBe(true)
+		expect(shows("Auto-sync")).toBe(false)
+	end)
+
+	itStudio("doesn't keep retrying a build that fails, but applies the next one", function()
+		hub.channels["dev-latest"].rbxm = buffer.create(1)
+		start()
+		waitUntilShown("Auto-sync failed: managed.rbxm is 1 bytes")
+		waitForPolls(3)
+		expect(hub.downloads).toBe(1)
+
+		hub.publish("dev-latest", B)
+		waitUntilApplied(B)
+	end)
+
+	itStudio("starts as soon as the user makes themselves an owner in the settings", function()
+		marker:SetAttribute("Owners", "")
+		marker:SetAttribute("IntervalSeconds", 1000)
+		start()
+		waitUntilShown("Dev is behind")
+		task.wait(0.7) -- until after the next time it could poll
+		expect(managed()).toBeNil()
+
+		for _, d in plugin.gui:GetDescendants() do
+			if d:IsA("TextBox") and d.PlaceholderText == "1234567, 7654321" then
+				d.Text = tostring(ME)
+			end
+		end
+		plugin.view.submitSettings()
+		waitUntilApplied(A)
+	end)
+
+	itStudio("follows a new interval without reopening the place", function()
+		marker:SetAttribute("IntervalSeconds", 1000)
+		plugin = Helpers.startPlugin(hub.source)
+		waitUntilApplied(A)
+		hub.publish("dev-latest", B)
+		task.wait(1.2)
+		expect(Marker.read(marker).commit).toBe(A)
+
+		marker:SetAttribute("IntervalSeconds", 0.1)
+		waitUntilApplied(B)
+	end)
+
+	for _, case in
+		{
+			{
+				name = "the build is from another ref",
+				says = "only accepts refs/heads/main",
+				break_ = function()
+					hub.publish("dev-latest", B, "refs/heads/wip")
+				end,
+			},
+			{
+				name = "the build has an unknown schema version",
+				says = "needs a newer rbxm-pull",
+				break_ = function()
+					hub.failure = "unknown build.json schemaVersion 2"
+				end,
+			},
+			{
+				name = "a newer rbxm-pull synced the place",
+				says = "This place was synced by a newer rbxm-pull",
+				break_ = function()
+					marker:SetAttribute("Protocol", Marker.PROTOCOL + 1)
+				end,
+			},
+		}
+	do
+		itStudio(`tells the active owner, and nobody else, that they hold things up when {case.name}`, function()
+			case.break_()
+			start()
+			waitUntilShown(case.says)
+			expect(shows("You are the active sync owner, but this plugin can't sync.")).toBe(true)
+			expect(managed()).toBeNil()
+
+			marker:SetAttribute("Owners", tostring(OTHER))
+			task.wait()
+			expect(shows(case.says)).toBe(true)
+			expect(shows("You are the active sync owner")).toBe(false)
+		end)
+	end
 end)

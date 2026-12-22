@@ -8,7 +8,8 @@ local Marker = {}
 -- lease format or the active-owner rule. Plugins with a lower PROTOCOL than the marker's
 -- `Protocol` never write to it.
 --   1: 0.1.0
---   2: a plugin holds `SyncLease` while it applies
+--   2: a plugin holds `SyncLease` while it applies, and the active owner applies new builds
+--      without being asked
 Marker.PROTOCOL = 2
 
 Marker.NAME = "RbxmPull"
@@ -38,6 +39,9 @@ export type Settings = {
 	repo: string,
 	channel: string,
 	allowedRef: string,
+	-- Nil keeps what the marker has, or its default.
+	owners: { number }?,
+	intervalSeconds: number?,
 }
 
 export type Applied = {
@@ -52,7 +56,8 @@ local function serverStorage(dataModel: Instance): Instance
 	return (dataModel :: any):GetService("ServerStorage")
 end
 
-local function splitList(value: any): { string }
+-- The items of a comma-separated list, trimmed, without empty ones.
+function Marker.splitList(value: any): { string }
 	local items = {}
 	if typeof(value) == "string" then
 		for _, item in string.split(value, ",") do
@@ -98,7 +103,7 @@ end
 
 function Marker.read(marker: Configuration): State
 	local owners = {}
-	for _, item in splitList(marker:GetAttribute("Owners")) do
+	for _, item in Marker.splitList(marker:GetAttribute("Owners")) do
 		local id = tonumber(item)
 		if id then
 			table.insert(owners, id)
@@ -121,7 +126,7 @@ function Marker.read(marker: Configuration): State
 		appliedAt = optionalString(marker:GetAttribute("AppliedAt")),
 		appliedBy = if typeof(appliedBy) == "number" then appliedBy else nil,
 		protocol = if typeof(protocol) == "number" then protocol else 0,
-		containers = splitList(marker:GetAttribute("Containers")),
+		containers = Marker.splitList(marker:GetAttribute("Containers")),
 		syncLease = parseLease(marker:GetAttribute("SyncLease")),
 	}
 end
@@ -135,11 +140,11 @@ function Marker.configure(marker: Configuration, settings: Settings)
 	marker:SetAttribute("Repo", settings.repo)
 	marker:SetAttribute("Channel", settings.channel)
 	marker:SetAttribute("AllowedRef", settings.allowedRef)
-	if marker:GetAttribute("IntervalSeconds") == nil then
-		marker:SetAttribute("IntervalSeconds", Marker.DEFAULT_INTERVAL_SECONDS)
+	if settings.intervalSeconds or marker:GetAttribute("IntervalSeconds") == nil then
+		marker:SetAttribute("IntervalSeconds", settings.intervalSeconds or Marker.DEFAULT_INTERVAL_SECONDS)
 	end
-	if marker:GetAttribute("Owners") == nil then
-		marker:SetAttribute("Owners", "")
+	if settings.owners or marker:GetAttribute("Owners") == nil then
+		marker:SetAttribute("Owners", table.concat(settings.owners or {}, ","))
 	end
 end
 

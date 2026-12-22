@@ -5,6 +5,11 @@ together.
 
 ## Unreleased
 
+- **Automatic syncing.** Add sync owners in rbxm-pull's settings, and new builds are applied
+  without anyone pressing **Sync now**, by the plugin of the first owner who is in the Team
+  Create session. rbxm-pull now checks the channel every 180 seconds by default, whether or not
+  its widget is open. If the active owner's plugin can't sync, it says why
+  ([#1](https://github.com/Gravemind1142/rbxm-delivery/issues/1)).
 - rbxm-pull shows a failed **Sync now**, **Re-sync** or settings change in red in the widget
   and logs it to Output as a warning. Successful syncs are logged with their commit
   ([#11](https://github.com/Gravemind1142/rbxm-delivery/issues/11)).
@@ -19,6 +24,9 @@ together.
 - **Everyone who uses rbxm-pull in a place should update together.** The marker protocol is
   now 2. After the first sync with this version, rbxm-pull 0.2.0 and older can't sync or
   change settings in that place until they are updated.
+- When another collaborator switches the channel or syncs a build your widget hasn't seen,
+  rbxm-pull checks the channel again. Before, **Sync now** could apply the old channel's build
+  or put an older build over theirs.
 - The publish Action works on Windows runners whose Git Bash has no `unzip`, such as the
   December 2026 `windows-latest` image.
 

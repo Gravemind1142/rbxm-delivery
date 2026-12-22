@@ -5,7 +5,7 @@ How rbxm-delivery works today. Two tools, one repo:
 - **rbxm-pull**, the consumer (§6, §7): the Studio plugin and apply module that pull a
   build into a place. Changes only ever flow this way, never back.
 
-Planned work (auto-apply, 1.0 stability) is tracked in
+Planned work (1.0 stability) is tracked in
 [issues](https://github.com/Gravemind1142/rbxm-delivery/issues?q=is%3Aissue+label%3Aenhancement).
 
 ## 1. Problem
@@ -132,7 +132,8 @@ checks pass; only that workflow has `contents: write`.
 
 ## 6. Consumer: rbxm-pull plugin
 
-Syncs on demand: a user presses **Sync now**. Nothing applies automatically.
+Applies a build when a user presses **Sync now**, and without being asked if that user is the
+place's active owner (§6.7).
 
 ### 6.1 Source
 
@@ -154,23 +155,26 @@ hosts could be added.
 | Setting | Where | Why |
 |---|---|---|
 | Repo, channel, allowed ref | Marker attributes `Repo`, `Channel`, `AllowedRef` | Shared: every collaborator syncs from the same source |
+| Sync owners | Marker attribute `Owners`: user IDs, comma-separated, highest priority first | Shared: every plugin works out the same active owner (§6.7) |
+| Check interval | Marker attribute `IntervalSeconds`, 180 by default | Shared (§6.7) |
 | GitHub token | `plugin:SetSetting`, per user and repo | Secret: never stored in the place |
 | Sync lease (not a setting) | Marker attribute `SyncLease`, `<userId>:<unix expiry>` | Shared: one collaborator syncs at a time (§6.3) |
 
 The shared settings fields show the marker's values. They update when another collaborator
 saves, whether or not the settings panel is open. A field you are editing keeps your text
-until you save: one that has focus, or whose text you changed.
+until you save: one that has focus, or whose text you changed. **Save** refuses owners that
+aren't user IDs, and an interval that isn't a whole number of at least 60 seconds.
 
 Saving settings in a place without a marker creates it. Each apply writes `Commit`,
 `SchemaVersion`, `AppliedAt`, `AppliedBy`, `Protocol` (§6.5) and `Containers` (the
-applied paths, comma-separated). The marker also holds `Owners` and `IntervalSeconds`,
-reserved for automatic syncing; nothing reads them yet.
+applied paths, comma-separated).
 
 ### 6.3 Sync
 
 **Check** fetches the manifest and compares it with the marker. It also runs when you open
-the widget, and when another collaborator sets up a place that wasn't set up. The result is
-one of:
+the widget, and when another collaborator sets the place up, switches its repository or
+channel, or syncs a build that isn't the one your last check found. It sends the last
+release's ETag, so an unchanged release costs one request. The result is one of:
 
 - **Not set up**: no marker, or no repo/channel.
 - **Refused**: an unknown `schemaVersion`, a `ref` that isn't `AllowedRef`, or a marker
@@ -178,17 +182,21 @@ one of:
 - **Behind**: the manifest's `commit` differs from the marker's `Commit`.
 - **Up to date**: they match.
 
-**Sync now** (when behind) downloads and verifies the artifact, takes the sync lease, stops if
-someone else applied that build meanwhile, then applies it (§7) as one undoable step. It
-never applies while `RunService:IsRunning()` (a playtest).
+**Sync now** (when behind) downloads and verifies the artifact, takes the sync lease and reads
+the marker again. It stops if someone else applied this or another build meanwhile, or changed
+the repository, the channel or `AllowedRef` to one the build doesn't fit. Otherwise it applies
+the build (§7) as one undoable step. It never applies while `RunService:IsRunning()` (a
+playtest).
 
 **Re-sync** (when up to date) applies the same build again, discarding Studio edits to
-managed code. It takes a second click to confirm and refuses if the marker's `Commit`
-changed since the last check, so it can't roll back someone else's newer sync.
+managed code. It takes a second click to confirm. It stops if someone else applied another
+build or changed those settings meanwhile, so it can't roll back a newer sync.
 
-**The sync lease** stops two collaborators from applying at once. Sync now and Re-sync both:
+**The sync lease** stops two collaborators from applying at once. Every sync, automatic ones
+included, does this:
 
-1. Stop if another user holds a lease that hasn't expired. The widget says who.
+1. Stop if another user holds a lease that hasn't expired. The widget says who, unless the sync
+   was automatic.
 2. Write their own lease, which expires in 60 s, and wait 2 s for it to replicate. If another
    user's lease has replaced it by then, stop and say who.
 3. Read the marker again, `Protocol` and `Commit` included, and apply.
@@ -205,7 +213,8 @@ Team Create has no lock to build on, so the lease is best effort:
   to another. Nobody has measured that time yet. If the wait is too short, both can apply.
 - The expiry is compared with each computer's own clock, so clocks that are a minute apart
   defeat it.
-- One user in two Studios counts as the same holder.
+- One user in two Studios counts as the same holder. If that user is the active owner (§6.7),
+  both Studios can apply the same build at the same moment.
 - Undoing your next edit within a minute of a sync brings your removed lease back until it
   expires. Until then, others are told that you are syncing.
 
@@ -226,7 +235,8 @@ user clicks **Update** in Manage Plugins.
 
 - **Protocol.** Each plugin has a `PROTOCOL` number (currently 2) covering everything it
   reads and writes on the marker. It is bumped whenever any of that changes meaning. Every
-  apply writes it to the marker's `Protocol`. Protocol 2 added the sync lease (§6.3).
+  apply writes it to the marker's `Protocol`. Protocol 2 added the sync lease (§6.3) and
+  automatic syncing (§6.7).
 - **Older plugins are read-only.** A plugin whose `PROTOCOL` is lower than the marker's
   `Protocol` can't sync or change settings and says "Update rbxm-pull in Manage Plugins".
   This keeps an old plugin from writing state a newer one depends on. A plugin with protocol 1
@@ -236,6 +246,45 @@ user clicks **Update** in Manage Plugins.
 
 The plugin needs HTTP access to `api.github.com` and `release-assets.githubusercontent.com`
 (Studio prompts once), and Script Injection to create and edit scripts.
+
+### 6.7 Automatic syncing
+
+The plugin polls the channel when the place opens and then every `IntervalSeconds`, whether or
+not the widget is open. Each poll:
+
+1. Does nothing while `RunService:IsRunning()`. A playtest runs in its own copies of the place,
+   and that is true only there. The place you started it from keeps syncing.
+2. Fetches the manifest with the last release's ETag, and stops if the release is unchanged.
+3. Refuses what **Check** refuses (§6.3), and stops if the place is up to date.
+4. Works out the **active owner**: the first user in `Owners` who is in the session.
+5. Syncs, as **Sync now** does, if the active owner is this user. For anyone else the widget
+   shows that Dev is behind, and **Sync now** works as usual.
+
+If the active owner leaves, the next owner takes over on their next poll. The last release may
+be unchanged by then, so a plugin leaves the ETag out when it is already its turn to apply that
+release. It only ever applies a manifest it has just fetched.
+
+**Who is in the session** comes from `Players`, so plugins share nothing else to agree on the
+active owner. You always count as present, because `Players` is empty outside Team Create.
+Nobody has checked yet that every collaborator's Studio lists everyone, or how soon it shows
+that someone joined or left. While two plugins disagree, both may try to sync, and the sync
+lease (§6.3) lets one of them apply.
+
+**When it can't sync.** Nobody takes over from an active owner who is present but can't sync,
+because of an older plugin, an unknown `schemaVersion`, a `ref` that isn't `AllowedRef`, or a
+channel their plugin can't read. Their widget and Output say so. Anyone whose plugin can sync
+sees Dev is behind and can press **Sync now**.
+
+- If someone else holds the lease, the next poll tries again.
+- If applying fails, the widget and Output say why, and the plugin leaves that build alone for
+  10 minutes. **Sync now** still works, and a newer build is applied as usual.
+- Undoing an automatic sync doesn't last: the next poll applies the build again. To keep an
+  older build, clear `Owners` first.
+
+**How often.** Without a token GitHub allows 60 requests an hour from an IP address, and counts
+polls that find nothing new. A plugin without a token therefore polls at most every 180 s (20
+requests an hour), and one with a token at most every 60 s, whatever `IntervalSeconds` says.
+Changing the interval takes effect at once, and saving settings starts a poll.
 
 ## 7. Apply module (part of rbxm-pull)
 
@@ -411,7 +460,8 @@ Differences from the plugin:
 ## 8. Security
 
 - **Trust root:** whoever can write the channel's release assets. Keep that to the one
-  workflow on a protected branch. `--allowed-ref` and `AllowedRef` only catch mistakes; they
+  workflow on a protected branch. In a place with sync owners (§6.7), what they publish is
+  applied without anyone clicking. `--allowed-ref` and `AllowedRef` only catch mistakes; they
   don't stop someone with release-write access.
 - **Token:** fine-grained, read-only `contents: read` on one repo, stored per user in
   plugin settings. A private repo needs one; a public repo works without (60 requests per

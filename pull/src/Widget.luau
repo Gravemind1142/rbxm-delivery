@@ -2,14 +2,20 @@
 -- The rbxm-pull dock widget (spec §6.4), built from plain instances and themed with Studio's
 -- colors. It only lays things out; init.server.luau decides what it shows.
 
+local Poll = require(script.Parent.Poll)
+local Settings = require(script.Parent.Settings)
+
 local Widget = {}
 
--- What the settings fields show. All but `hasToken` are shared, from the marker.
+-- What the settings panel shows: the shared fields, from the marker, and what is only yours.
 export type SettingsValues = {
 	repo: string,
 	channel: string,
 	allowedRef: string,
+	owners: string,
+	intervalSeconds: string,
 	hasToken: boolean,
+	userId: number,
 }
 
 export type Callbacks = {
@@ -17,7 +23,7 @@ export type Callbacks = {
 	onSync: () -> (),
 	onResync: () -> (),
 	onOpenSettings: () -> (),
-	onSaveSettings: (settings: { repo: string, channel: string, allowedRef: string, token: string? }) -> (),
+	onSaveSettings: (typed: Settings.Typed) -> (),
 }
 
 export type View = {
@@ -159,7 +165,7 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 
 	local lastResult = label(root, 5, "")
 
-	-- Settings: Repo/Channel/AllowedRef are shared on the marker; the token is per user.
+	-- Settings: the fields are shared on the marker; the token is per user.
 	settingsFrame = Instance.new("Frame")
 	settingsFrame.LayoutOrder = 6
 	settingsFrame.Size = UDim2.fromScale(1, 0)
@@ -175,9 +181,13 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 		repo = input(settingsFrame, 2, "Repository (shared)", "owner/name"),
 		channel = input(settingsFrame, 4, "Channel (shared)", "dev-latest"),
 		allowedRef = input(settingsFrame, 6, "Allowed ref (shared)", "refs/heads/main"),
+		owners = input(settingsFrame, 8, "Sync owners (shared): user IDs, highest priority first", "1234567, 7654321"),
+		intervalSeconds = input(settingsFrame, 11, "Check for a new build every … seconds (shared)", "180"),
 	}
-	local tokenBox = input(settingsFrame, 8, "GitHub token (yours only; never saved in the place)", "github_pat_…")
-	local tokenHint = label(settingsFrame, 10, "")
+	local ownersHint = label(settingsFrame, 10, "")
+	ownersHint.TextColor3 = color(Enum.StudioStyleGuideColor.DimmedText)
+	local tokenBox = input(settingsFrame, 13, "GitHub token (yours only; never saved in the place)", "github_pat_…")
+	local tokenHint = label(settingsFrame, 15, "")
 	tokenHint.TextColor3 = color(Enum.StudioStyleGuideColor.DimmedText)
 
 	-- By field: the marker's value, and the text the field was last filled with.
@@ -207,11 +217,13 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 			repo = fields.repo.Text,
 			channel = fields.channel.Text,
 			allowedRef = fields.allowedRef.Text,
+			owners = fields.owners.Text,
+			intervalSeconds = fields.intervalSeconds.Text,
 			token = if tokenBox.Text ~= "" then tokenBox.Text else nil,
 		})
 		tokenBox.Text = ""
 	end
-	local saveButton = button(settingsFrame, 11, "Save", submitSettings)
+	local saveButton = button(settingsFrame, 16, "Save", submitSettings)
 
 	root.Parent = gui
 
@@ -244,9 +256,12 @@ function Widget.mount(gui: DockWidgetPluginGui, callbacks: Callbacks): View
 		fillSettings = function(values)
 			latest = values :: any
 			fillFields()
+			ownersHint.Text = "The first owner in the session gets new builds applied automatically. "
+				.. `Your user ID is {values.userId}.`
 			tokenHint.Text = if values.hasToken
 				then "A token is saved. Enter a new one to replace it."
-				else "No token saved: fine for public repos (60 requests/hour)."
+				else "No token saved: fine for public repos (60 requests/hour, so your checks are at least "
+					.. `{Poll.MIN_INTERVAL_SECONDS_WITHOUT_TOKEN} s apart).`
 		end,
 		showSettings = function()
 			settingsFrame.Visible = true

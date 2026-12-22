@@ -48,8 +48,8 @@ function Format.statusLine(state: Marker.State?, manifest: Apply.Manifest?, now:
 	return table.concat(parts, " · ")
 end
 
--- "Replaced 3, added 1, removed 1 (abc1234)"
-function Format.result(result: Apply.Result): string
+-- "Synced abc1234: replaced 3, added 1, removed 1."
+function Format.result(result: Apply.Result, synced: string?): string
 	local parts = {}
 	for _, item in
 		{
@@ -63,7 +63,7 @@ function Format.result(result: Apply.Result): string
 		end
 	end
 	local summary = if #parts > 0 then table.concat(parts, ", ") else "no containers"
-	return `Synced {Format.short(result.commit)}: {summary}.`
+	return `{synced or "Synced"} {Format.short(result.commit)}: {summary}.`
 end
 
 return Format

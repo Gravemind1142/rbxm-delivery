@@ -39,7 +39,15 @@ describe("Widget", function()
 		view.setResync(true, "Confirm re-sync")
 		view.setCommitUrl("https://github.com/o/r/commit/b")
 		view.setLastResult("Synced bbbbbbb: replaced 1.", false)
-		view.fillSettings({ repo = "o/r", channel = "dev-latest", allowedRef = "refs/heads/main", hasToken = false })
+		view.fillSettings({
+			repo = "o/r",
+			channel = "dev-latest",
+			allowedRef = "refs/heads/main",
+			owners = "7, 8",
+			intervalSeconds = "180",
+			hasToken = false,
+			userId = 7,
+		})
 		view.showSettings()
 		view.setSettingsEditable(true)
 
@@ -48,6 +56,7 @@ describe("Widget", function()
 		expect(find(host, "TextButton", "Confirm re-sync").Visible).toBe(true)
 		expect(find(host, "TextBox", "https://github.com/o/r/commit/b")).never.toBeNil()
 		expect(find(host, "TextLabel", "No token saved")).never.toBeNil()
+		expect(find(host, "TextLabel", "Your user ID is 7.")).never.toBeNil()
 
 		local repoBox = nil
 		for _, d in host:GetDescendants() do
@@ -58,7 +67,13 @@ describe("Widget", function()
 		assert(repoBox, "repo box not found")
 		repoBox.Text = "other/repo"
 		view.submitSettings()
-		expect(saved).toEqual({ repo = "other/repo", channel = "dev-latest", allowedRef = "refs/heads/main" })
+		expect(saved).toEqual({
+			repo = "other/repo",
+			channel = "dev-latest",
+			allowedRef = "refs/heads/main",
+			owners = "7, 8",
+			intervalSeconds = "180",
+		})
 		host:Destroy()
 	end)
 
