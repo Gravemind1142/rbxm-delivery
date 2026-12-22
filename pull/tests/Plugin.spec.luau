@@ -301,6 +301,75 @@ describe("Sync now after another collaborator changed the place", function()
 	end)
 end)
 
+describe("The toolbar button, with the widget closed", function()
+	-- The name of its icon's file, or nil if it has no icon.
+	local function icon(): string?
+		return string.match(plugin.button.Icon, "([^/]+)%.png$")
+	end
+
+	local function waitForIcon(name: string?)
+		local deadline = os.clock() + 6
+		while icon() ~= name do
+			if os.clock() > deadline then
+				error(`the icon is {icon()}, not {name}`)
+			end
+			task.wait()
+		end
+	end
+
+	beforeEach(function()
+		Poll.MIN_INTERVAL_SECONDS = 0
+		Poll.MIN_INTERVAL_SECONDS_WITHOUT_TOKEN = 0
+	end)
+
+	itStudio("shows if the place is up to date, behind, or can't sync", function()
+		hub.publish("dev-latest", A)
+		plugin = Helpers.startPlugin(hub.source)
+		task.wait(0.7) -- until after the first poll
+		expect(plugin.gui.Enabled).toBe(false)
+		expect(icon()).toBeNil()
+
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		local marker = Marker.findOrCreate(game)
+		marker:SetAttribute("IntervalSeconds", 0.1)
+		waitForIcon("Warning")
+		plugin.callbacks.onSync()
+		waitForIcon("Success")
+
+		hub.publish("dev-latest", B)
+		waitForIcon("Warning")
+		marker:SetAttribute("Commit", B) -- another collaborator syncs
+		waitForIcon("Success")
+
+		hub.failure = "couldn't reach GitHub"
+		waitForIcon("Error")
+		hub.failure = nil
+		waitForIcon("Success")
+		expect(plugin.gui.Enabled).toBe(false)
+	end)
+
+	itStudio("shows that the active owner can't sync", function()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		Marker.findOrCreate(game):SetAttribute("Owners", tostring(game:GetService("StudioService"):GetUserId()))
+		hub.publish("dev-latest", A, "refs/heads/wip")
+		plugin = Helpers.startPlugin(hub.source)
+		waitForIcon("Error")
+		expect(shows("You are the active sync owner, but this plugin can't sync.")).toBe(true)
+	end)
+
+	itStudio("keeps its icon while a check runs", function()
+		collaboratorSaves("o/r", "dev-latest", MAIN)
+		hub.publish("dev-latest", A)
+		plugin = Helpers.startPlugin(hub.source)
+		waitForIcon("Warning")
+		hub.latency = 0.2
+		plugin.callbacks.onCheck()
+		expect(icon()).toBe("Warning")
+		task.wait(0.4)
+		expect(icon()).toBe("Warning")
+	end)
+end)
+
 describe("Automatic syncing", function()
 	local ME, marker
 

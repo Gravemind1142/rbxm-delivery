@@ -150,7 +150,9 @@ on one line. Use it in pipelines that consume a build outside the plugin, such a
 A toolbar button opens a widget showing
 "Dev @ abc1234 · main @ def5678 · synced 2 min ago", with **Sync now**, **Re-sync**,
 **Check** and **Settings**. If the place is behind, it also says by how many builds, once the
-channel is published by an rbxm-publish newer than 0.2.0.
+channel is published by an rbxm-publish newer than 0.2.0. The button's icon shows whether the
+place is up to date (green tick), behind (yellow triangle) or can't sync (red cross), without
+opening the widget.
 
 - **Settings:** the repository, channel, allowed ref, sync owners and check interval are
   shared, stored as attributes on `ServerStorage.RbxmPull` (the marker). Your GitHub token

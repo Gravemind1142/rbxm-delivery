@@ -251,6 +251,22 @@ A toolbar button opens a widget showing "Dev @ abc1234 · main @ def5678 · sync
 ago", the last result, the commit's GitHub URL (selectable; plugins have no clipboard API),
 and **Sync now**, **Re-sync**, **Check** and **Settings**.
 
+The button's icon shows the status without opening the widget:
+
+| Icon | Status (§6.3) |
+|---|---|
+| None | Not set up, or not checked yet |
+| Green tick | Up to date |
+| Yellow triangle | Behind |
+| Red cross | Refused, or the last check failed. An active owner who can't sync (§6.7) always sees this |
+
+The icon is all a plugin can use for this. Studio (0.750, December 2026) lets it change a toolbar
+button's icon, whether it is enabled and whether it is highlighted, but not its tooltip or text,
+and refuses a second button with the same ID even after the first is destroyed. So the tooltip
+only explains the icons. They are Studio's own alert icons
+(`rbxasset://studio_svg_textures/Shared/Alerts/`), in the version for the light or dark theme. If a
+Studio update drops them, Studio logs "Unable to load plugin icon", which a test looks for.
+
 The last result is dimmed text, or Studio's error colour when a sync or a settings change
 failed or was refused. Those failures also go to Output as `[rbxm-pull] ...` warnings, and each successful
 sync prints a line with its commit.

@@ -160,6 +160,7 @@ end
 -- Studio would. `newSource` stands in for GitHubSource.new, and plugin settings stay in memory.
 -- `callbacks` are what the widget's buttons call. Studio only.
 function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.Source): {
+	button: PluginToolbarButton,
 	gui: DockWidgetPluginGui,
 	view: Widget.View,
 	callbacks: Widget.Callbacks,
@@ -169,11 +170,17 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	local real = (PluginManager :: any)():CreatePlugin()
 	local settings = {}
 	local unloading = Instance.new("BindableEvent")
-	local gui, view, callbacks
+	local button, gui, view, callbacks
 	local plugin = {
 		Unloading = unloading.Event,
 		CreateToolbar = function(_, name)
-			return real:CreateToolbar(name)
+			local toolbar = real:CreateToolbar(name)
+			return {
+				CreateButton = function(_, ...)
+					button = toolbar:CreateButton(...)
+					return button
+				end,
+			}
 		end,
 		CreateDockWidgetPluginGui = function(_, _id, _info)
 			-- Its own id and "override restore", so no saved layout decides whether it starts open.
@@ -209,6 +216,7 @@ function Helpers.startPlugin(newSource: (options: GitHubSource.Options) -> Sync.
 	run(plugin, script)
 	widget.mount = mount
 	return {
+		button = button,
 		gui = gui,
 		view = view,
 		callbacks = callbacks,
