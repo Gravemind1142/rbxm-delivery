@@ -44,6 +44,12 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           allow-external-github-orgs: true
 
+      # Lute's batteries, which the .lute/ tasks use (pkg.luau). The token avoids GitHub's rate
+      # limit for anonymous downloads.
+      - run: lute pkg install --vendor --locked
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - run: lute build-plugin
 
       - uses: actions/upload-artifact@v7
@@ -75,6 +81,11 @@ jobs:
         env:
           RBXM_PUBLISH_BIN: ${{ runner.temp }}/tools
         run: bash publish/action/install-tools.sh
+
+      # Lute's batteries, for the .lute/ tasks.
+      - run: lute pkg install --vendor --locked
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Compile
         run: lute build-cli --out "dist/${{ matrix.exe }}"
