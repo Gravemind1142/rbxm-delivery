@@ -271,6 +271,21 @@ describe("Sync now after another collaborator changed the place", function()
 		waitUntilShown("nothing → aaaaaaa")
 	end)
 
+	itStudio("shows how many builds behind the place still is", function()
+		for _, commit in { A, B, C } do
+			hub.publish("dev-latest", commit)
+		end
+		start()
+		waitUntilShown("Dev is behind: nothing → ccccccc")
+		Marker.findOrCreate(game):SetAttribute("Commit", A)
+		plugin.callbacks.onCheck()
+		waitUntilShown("Dev is behind by 2 builds: aaaaaaa → ccccccc")
+
+		hub.publish("dev-latest", string.rep("d", 40))
+		plugin.callbacks.onCheck()
+		waitUntilShown("Dev is behind by 3 builds: aaaaaaa → ddddddd")
+	end)
+
 	itStudio("has nothing to do once they synced a newer build", function()
 		hub.publish("dev-latest", B)
 		start()

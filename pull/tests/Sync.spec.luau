@@ -64,6 +64,34 @@ describe("Sync.check", function()
 		expect(Sync.check(game, fakeSource(rbxm, manifest)).kind).toBe("notSetUp")
 	end)
 
+	it("says how many builds behind the place is, if the release records it", function()
+		local A, B, C, D = string.rep("a", 40), string.rep("b", 40), string.rep("c", 40), string.rep("d", 40)
+		local _, manifest = Helpers.build({ { path = PATH } }, D)
+		for _, case in
+			{
+				{ commit = C, builds = { D, C, B, A }, message = "Dev is behind by 1 build: ccccccc → ddddddd." },
+				{ commit = A, builds = { D, C, B, A }, message = "Dev is behind by 3 builds: aaaaaaa → ddddddd." },
+				-- An older rbxm-publish, or a body this plugin can't read.
+				{ commit = A, message = "Dev is behind: aaaaaaa → ddddddd." },
+				-- The place's build is older than the list, or from another channel.
+				{ commit = A, builds = { D, C }, message = "Dev is behind: aaaaaaa → ddddddd." },
+				{ builds = { D, C }, message = "Dev is behind: nothing → ddddddd." },
+				{ commit = D, builds = { D, C }, message = "Up to date." },
+			} :: { { commit: string?, builds: { string }?, message: string } }
+		do
+			setUp()
+			local marker = Marker.find(game) :: Configuration
+			marker:SetAttribute("Commit", case.commit)
+			local source = {
+				getManifest = function()
+					local release = { manifest = manifest, builds = case.builds, artifactAssetId = 1 }
+					return { unchanged = false, release = release }
+				end,
+			}
+			expect(Sync.check(game, source :: any).message).toBe(case.message)
+		end
+	end)
+
 	it("is behind until the build is applied, then up to date", function()
 		setUp()
 		local rbxm, manifest = Helpers.build({ { path = PATH } })

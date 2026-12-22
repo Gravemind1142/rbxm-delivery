@@ -110,9 +110,13 @@ function Helpers.fakeGitHub(path: string)
 		published += 1
 		local rbxm, manifest = Helpers.build({ { path = path } }, commit)
 		manifest.ref = ref or manifest.ref
+		local builds = { commit }
+		if hub.channels[channel] then
+			table.move(hub.channels[channel].release.builds :: { string }, 1, 100, 2, builds)
+		end
 		hub.channels[channel] = {
 			rbxm = rbxm,
-			release = { manifest = manifest, artifactAssetId = published, etag = `"{published}"` },
+			release = { manifest = manifest, builds = builds, artifactAssetId = published, etag = `"{published}"` },
 		}
 	end
 

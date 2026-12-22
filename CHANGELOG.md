@@ -10,6 +10,10 @@ together.
   Create session. rbxm-pull now checks the channel every 180 seconds by default, whether or not
   its widget is open. If the active owner's plugin can't sync, it says why
   ([#1](https://github.com/Gravemind1142/rbxm-delivery/issues/1)).
+- rbxm-pull says how many builds a place is behind ("Dev is behind by 3 builds"). rbxm-publish now
+  records the channel's latest 100 builds in the release body for this, so update the Action or
+  CLI too. The count appears after its first publish
+  ([#4](https://github.com/Gravemind1142/rbxm-delivery/issues/4)).
 - rbxm-pull shows a failed **Sync now**, **Re-sync** or settings change in red in the widget
   and logs it to Output as a warning. Successful syncs are logged with their commit
   ([#11](https://github.com/Gravemind1142/rbxm-delivery/issues/11)).

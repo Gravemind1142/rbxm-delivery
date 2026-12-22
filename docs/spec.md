@@ -203,7 +203,10 @@ release's ETag, so an unchanged release costs one request. The result is one of:
 - **Not set up**: no marker, or no repo/channel.
 - **Refused**: an unknown `schemaVersion`, a `ref` that isn't `AllowedRef`, or a marker
   `Protocol` newer than this plugin's (§6.5).
-- **Behind**: the manifest's `commit` differs from the marker's `Commit`.
+- **Behind**: the manifest's `commit` differs from the marker's `Commit`. If the release body
+  lists the marker's commit (§4.3), the widget also says by how many builds: "Dev is behind by 3
+  builds". That counts the builds published to the channel since the one the place has, not the
+  commits between them. Otherwise it says nothing about how many.
 - **Up to date**: they match.
 
 **Sync now** (when behind) downloads and verifies the artifact, takes the sync lease and reads

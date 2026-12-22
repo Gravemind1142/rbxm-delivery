@@ -44,6 +44,13 @@ local function short(commit: string?): string
 	return if commit then string.sub(commit, 1, 7) else "nothing"
 end
 
+-- How many builds the channel has published since `commit`. Nil if the release doesn't say, or
+-- doesn't list `commit`.
+local function buildsBehind(release: GitHub.Release, commit: string?): number?
+	local position = if release.builds and commit then table.find(release.builds, commit) else nil
+	return if position then position - 1 else nil
+end
+
 -- Status from the marker alone, before asking the source anything.
 function Sync.localStatus(state: Marker.State?): Status?
 	if state == nil or state.repo == nil or state.channel == nil or state.allowedRef == nil then
@@ -88,9 +95,11 @@ function Sync.releaseStatus(state: Marker.State, release: GitHub.Release): Statu
 			release = release,
 		}
 	end
+	local count = buildsBehind(release, state.commit)
+	local by = if count then ` by {count} {if count == 1 then "build" else "builds"}` else ""
 	return {
 		kind = "behind",
-		message = `Dev is behind: {short(state.commit)} → {short(manifest.commit)}.`,
+		message = `Dev is behind{by}: {short(state.commit)} → {short(manifest.commit)}.`,
 		canSync = true,
 		state = state,
 		release = release,
