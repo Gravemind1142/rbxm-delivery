@@ -3,6 +3,7 @@
 -- See docs/spec.md §6. Syncs on demand (Sync now); auto-apply is planned (issue #1).
 
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local StudioService = game:GetService("StudioService")
 
@@ -103,6 +104,11 @@ local function reportProblem(text: string)
 	view.setLastResult(text, true)
 end
 
+local function userName(userId: number): string
+	local ok, name = pcall(Players.GetNameFromUserIdAsync, Players, userId)
+	return if ok then name else `user {userId}`
+end
+
 local function check()
 	if busy then
 		return
@@ -135,7 +141,7 @@ local function apply(resync: boolean)
 	confirmingResync = false
 	render()
 	task.spawn(function()
-		local ok, result = pcall(function()
+		local ok, outcome = pcall(function()
 			local state = currentState() :: Marker.State
 			return Sync.syncNow(game, sourceFor(state), status :: Sync.Status, {
 				appliedBy = StudioService:GetUserId(),
@@ -144,12 +150,15 @@ local function apply(resync: boolean)
 		end)
 		local verb = if resync then "Re-sync" else "Sync"
 		if not ok then
-			reportProblem(`{verb} failed: {result}`)
-		elseif result == nil then
+			reportProblem(`{verb} failed: {outcome}`)
+		elseif outcome.kind == "leased" then
+			reportProblem(`{verb} didn't run: {userName(outcome.holder)} is syncing this place. Try again in a minute.`)
+		elseif outcome.kind == "alreadyApplied" then
 			view.setLastResult("Already synced by someone else.", false)
 		else
-			print(`[rbxm-pull] {Format.result(result)}`)
-			view.setLastResult(`{if resync then "Re-synced. " else ""}{Format.result(result)}`, false)
+			local summary = Format.result(outcome.result)
+			print(`[rbxm-pull] {summary}`)
+			view.setLastResult(`{if resync then "Re-synced. " else ""}{summary}`, false)
 		end
 		busy = false
 		syncing = false

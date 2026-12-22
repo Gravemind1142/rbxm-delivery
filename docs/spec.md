@@ -5,7 +5,7 @@ How rbxm-delivery works today. Two tools, one repo:
 - **rbxm-pull**, the consumer (§6, §7): the Studio plugin and apply module that pull a
   build into a place. Changes only ever flow this way, never back.
 
-Planned work (auto-apply, the sync lease, 1.0 stability) is tracked in
+Planned work (auto-apply, 1.0 stability) is tracked in
 [issues](https://github.com/Gravemind1142/rbxm-delivery/issues?q=is%3Aissue+label%3Aenhancement).
 
 ## 1. Problem
@@ -155,6 +155,7 @@ hosts could be added.
 |---|---|---|
 | Repo, channel, allowed ref | Marker attributes `Repo`, `Channel`, `AllowedRef` | Shared: every collaborator syncs from the same source |
 | GitHub token | `plugin:SetSetting`, per user and repo | Secret: never stored in the place |
+| Sync lease (not a setting) | Marker attribute `SyncLease`, `<userId>:<unix expiry>` | Shared: one collaborator syncs at a time (§6.3) |
 
 The shared settings fields show the marker's values. They update when another collaborator
 saves, whether or not the settings panel is open. A field you are editing keeps your text
@@ -177,13 +178,36 @@ one of:
 - **Behind**: the manifest's `commit` differs from the marker's `Commit`.
 - **Up to date**: they match.
 
-**Sync now** (when behind) downloads and verifies the artifact, checks the marker again
-and stops if someone else applied that build meanwhile, then applies it (§7) as one
-undoable step. It never applies while `RunService:IsRunning()` (a playtest).
+**Sync now** (when behind) downloads and verifies the artifact, takes the sync lease, stops if
+someone else applied that build meanwhile, then applies it (§7) as one undoable step. It
+never applies while `RunService:IsRunning()` (a playtest).
 
 **Re-sync** (when up to date) applies the same build again, discarding Studio edits to
 managed code. It takes a second click to confirm and refuses if the marker's `Commit`
 changed since the last check, so it can't roll back someone else's newer sync.
+
+**The sync lease** stops two collaborators from applying at once. Sync now and Re-sync both:
+
+1. Stop if another user holds a lease that hasn't expired. The widget says who.
+2. Write their own lease, which expires in 60 s, and wait 2 s for it to replicate. If another
+   user's lease has replaced it by then, stop and say who.
+3. Read the marker again, `Protocol` and `Commit` included, and apply.
+4. Remove the lease, also when the apply failed, unless someone else has taken it over.
+
+The lease is never renewed. Apply doesn't yield, so nothing its Studio writes can reach other
+collaborators until it ends, a renewed lease included. The first lease has to outlast the
+apply, and it has 58 s left when the apply starts. A build of 20,000 scripts (17 MiB) applies
+in about 3 s.
+
+Team Create has no lock to build on, so the lease is best effort:
+
+- The 2 s wait has to be more than twice the time a marker change takes to get from one Studio
+  to another. Nobody has measured that time yet. If the wait is too short, both can apply.
+- The expiry is compared with each computer's own clock, so clocks that are a minute apart
+  defeat it.
+- One user in two Studios counts as the same holder.
+- Undoing your next edit within a minute of a sync brings your removed lease back until it
+  expires. Until then, others are told that you are syncing.
 
 ### 6.4 UI
 
@@ -192,7 +216,7 @@ ago", the last result, the commit's GitHub URL (selectable; plugins have no clip
 and **Sync now**, **Re-sync**, **Check** and **Settings**.
 
 The last result is dimmed text, or Studio's error colour when a sync or a settings change
-failed. Those failures also go to Output as `[rbxm-pull] ...` warnings, and each successful
+failed or was refused. Those failures also go to Output as `[rbxm-pull] ...` warnings, and each successful
 sync prints a line with its commit.
 
 ### 6.5 Plugin versions
@@ -200,12 +224,13 @@ sync prints a line with its commit.
 Collaborators may run different plugin versions: Studio only updates a plugin when the
 user clicks **Update** in Manage Plugins.
 
-- **Protocol.** Each plugin has a `PROTOCOL` number (currently 1) covering everything it
+- **Protocol.** Each plugin has a `PROTOCOL` number (currently 2) covering everything it
   reads and writes on the marker. It is bumped whenever any of that changes meaning. Every
-  apply writes it to the marker's `Protocol`.
+  apply writes it to the marker's `Protocol`. Protocol 2 added the sync lease (§6.3).
 - **Older plugins are read-only.** A plugin whose `PROTOCOL` is lower than the marker's
   `Protocol` can't sync or change settings and says "Update rbxm-pull in Manage Plugins".
-  This keeps an old plugin from writing state a newer one depends on.
+  This keeps an old plugin from writing state a newer one depends on. A plugin with protocol 1
+  ignores the lease, but only until the first apply with protocol 2 makes it read-only.
 
 ### 6.6 Permissions
 
